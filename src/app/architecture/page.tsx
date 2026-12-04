@@ -1,0 +1,284 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import {
+  ArrowUpRight,
+  CheckCircle2,
+  Cpu,
+  Database,
+  Fingerprint,
+  Gauge,
+  Layers,
+  Lock,
+  Radio,
+  ShieldCheck,
+  Terminal,
+} from "lucide-react";
+import { SqlCodeBlock } from "@/components/ui/SqlCodeBlock";
+import { SectionNav } from "@/components/architecture/SectionNav";
+
+export const metadata: Metadata = {
+  title: "System Architecture",
+  description:
+    "Deep-dive into SchemaPilot's 5-agent closed-loop orchestrator, ephemeral PGlite sandbox, 3 deterministic verification gates, and resilient fallback architecture.",
+};
+
+const ARCHITECTURE_SECTIONS = [
+  {
+    num: "01",
+    id: "topology",
+    navTitle: "Agent topology",
+    title: "Multi-Agent Closed-Loop Topology",
+    subtitle: "5 Specialized Agents Coordinated by a Deterministic State Machine",
+    icon: Cpu,
+    body: "Instead of a monolithic prompt wrapper, SchemaPilot divides PostgreSQL auditing into 5 bounded roles communicating over strict Zod v4 contracts. No agent is allowed to declare its own fix valid — control always passes to non-LLM proof gates.",
+    specs: [
+      { label: "ProfilerAgent", desc: "Extracts table schemas, foreign keys, READ vs WRITE queries, and filter predicates." },
+      { label: "SeederAgent", desc: "Generates fast generate_series() SQL producing 25k-50k skewed rows with realistic NULLs & hot keys." },
+      { label: "LockAuditorAgent", desc: "Enriches AST lock classification with production blast-radius impact analysis." },
+      { label: "OptimizerAgent", desc: "Authors Expand-Contract DDL, Rollback SQL, partial/covering indexes, and sargable rewrites." },
+      { label: "SynthesisAgent", desc: "Injects verified Postgres metrics into a ready-to-merge GitHub PR review comment." },
+    ],
+  },
+  {
+    num: "02",
+    id: "sandbox",
+    navTitle: "PGlite sandbox",
+    title: "Isolated Ephemeral PGlite Sandbox",
+    subtitle: "Real PostgreSQL 16/17 WASM Engine Per Audit Run",
+    icon: Database,
+    body: "Every audit spawns a fresh in-memory @electric-sql/pglite (0.6.1) instance on the Node.js server with SET statement_timeout = '5000', runs ANALYZE after seeding 50,000 rows, and closes cleanly in a finally block.",
+    specs: [
+      { label: "Zero Cross-Judge Contamination", desc: "10 judges clicking Live URL simultaneously each receive an isolated Postgres instance." },
+      { label: "Sub-Second Scale Seeding", desc: "50,000 rows via generate_series() execute in ~600-900ms so Postgres planner chooses realistic plans." },
+      { label: "Zero External DB Risk", desc: "No TCP/SSH credentials required; safe for public hackathon testing." },
+    ],
+  },
+  {
+    num: "03",
+    id: "gates",
+    navTitle: "Proof gates",
+    title: "Three Deterministic Non-LLM Proof Gates",
+    subtitle: "Hard Verification That Rejects Bad Drafts & Forces Self-Correction",
+    icon: ShieldCheck,
+    body: "If any gate returns REJECTED, the orchestrator sends exact PostgreSQL errors, lock violations, SHA-256 diffs, or write regression numbers back to OptimizerAgent (bounded to max 3 iterations).",
+    specs: [
+      { label: "Gate 1 · Lock & Rollback", desc: "AST scanner rejects ACCESS EXCLUSIVE table rewrites or non-concurrent index builds; tests Expand -> Contract -> Rollback live." },
+      { label: "Gate 2 · SHA-256 Equivalence", desc: "Canonically sorts & hashes READ result sets before vs after optimization — 0% semantic drift allowed." },
+      { label: "Gate 3 · Read/Write Tradeoff", desc: "Median 3x EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON): proves >=1.5x Read speedup while capping Write overhead <= +25%." },
+    ],
+  },
+  {
+    num: "04",
+    id: "resilience",
+    navTitle: "Failover & BYOK",
+    title: "Vercel AI SDK 7.1 & Resilient Failover",
+    subtitle: "Strict Structured Outputs, Automatic Provider Failover & BYOK",
+    icon: Lock,
+    body: "Built on Vercel AI SDK 7.1 using the modern generateText({ output: Output.object({ schema }) }) API (replacing deprecated generateObject) with Zod 4.6 validation and multi-provider fallback.",
+    specs: [
+      { label: "Primary Model Tier", desc: "Gemini 4 Hydrogen (fast profiling/seeding) + Gemini 4 Neon (deep SQL optimization)." },
+      { label: "Automatic Failover", desc: "On HTTP 429/503/timeout, seamlessly switches to OpenAI GPT-6 Luna / GPT-6.1 Sol and logs the failover event in SSE." },
+      { label: "Guest Rate Limit + BYOK", desc: "10 audits/IP/hour free guest sandbox plus optional x-byok-key header override." },
+    ],
+  },
+  {
+    num: "05",
+    id: "telemetry",
+    navTitle: "SSE telemetry",
+    title: "Real-Time SSE Telemetry & Zero-Timeout Hosting",
+    subtitle: "Transparent Live Execution Trace Deployed on Long-Lived Node.js",
+    icon: Radio,
+    body: "Every stage transition, PGlite tool execution, gate verdict, and retry diagnostic streams to the UI via Server-Sent Events (GET /api/audits/[id]/stream) hosted on Railway/Render to avoid serverless timeout cutoffs.",
+    specs: [
+      { label: "Shareable Permalinks", desc: "Completed audits persist in SQLite so every verification receipt gets a permanent /reports/[id] URL." },
+      { label: "GitHub Public PR Diffs", desc: "Server-side PR fetcher extracts .sql / Prisma / Drizzle migration files without browser CORS limits." },
+    ],
+  },
+  {
+    num: "06",
+    id: "motion",
+    navTitle: "3D UI & theming",
+    title: "60fps Cosmic 3D UI Architecture",
+    subtitle: "Superteam-Inspired Depth With Zero Heavy WebGL Canvas Overhead",
+    icon: Layers,
+    body: "Inspired by superteam.fun, SchemaPilot delivers tactile 3D spatial depth using CSS perspective/preserve-3d isometric stacks, spring pointer-tilt cards (Motion 14.14), GSAP 3.15 threat-trace timelines, and pure-CSS GPU-composited starfields, entrance reveals & marquees.",
+    specs: [
+      { label: "0 WebGL Runtime Bloat", desc: "No heavy Three.js scene loop draining battery or dropping frames on laptop integrated GPUs." },
+      { label: "Reduced-Motion Compliant", desc: "Respects prefers-reduced-motion and animates strictly transform/opacity/background-position." },
+      { label: "Night & Daylight Themes", desc: "One set of CSS-variable design tokens drives both themes; the choice is saved and applied before first paint." },
+    ],
+  },
+];
+
+const READINESS_MATRIX = [
+  { label: "Full-Stack Runtime", val: "Next.js 16.5 + React 19.3", ok: "Unified TS Monolith" },
+  { label: "Sandbox Engine", val: "@electric-sql/pglite 0.6", ok: "Isolated In-Memory PG" },
+  { label: "Structured AI SDK", val: "AI SDK 7.1 + Zod 4.6", ok: "Output.object() + Failover" },
+  { label: "3D Motion Budget", val: "GSAP 3.15 + Motion 14.14", ok: "0 WebGL · 60fps CSS 3D" },
+];
+
+const ZOD_CONTRACT_SAMPLE = `import { generateText, Output } from "ai";
+import { google } from "@ai-sdk/google";
+import { z } from "zod";
+
+const OptimizerPatchSchema = z.object({
+  expandMigrationSql: z.string().min(10),
+  contractMigrationSql: z.string(),
+  rollbackSql: z.string().min(10),
+  optimizedQueries: z.array(z.object({
+    queryId: z.string(),
+    sql: z.string(),
+  })),
+  tradeoffRationale: z.string(),
+});
+
+const { output } = await generateText({
+  model: google("gemini-4-neon"),
+  output: Output.object({ schema: OptimizerPatchSchema }),
+  prompt: buildDiagnosticPrompt(lockHazards, baselineExplain, previousRejection),
+});`;
+
+export default function ArchitecturePage() {
+  return (
+    <div className="relative py-14 sm:py-20">
+      <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+        {/* Header */}
+        <div className="max-w-3xl">
+          <span className="tinted tone-amber tone-text inline-flex items-center gap-2 rounded-full px-3.5 py-1 font-mono-code text-xs font-bold uppercase tracking-wider">
+            <Gauge className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            35% Technical Architecture Deep-Dive
+          </span>
+          <h1 className="metallic-heading mt-4 text-[34px] font-bold leading-tight sm:text-[50px]">
+            Engineering &amp; Proof Architecture
+          </h1>
+          <p className="mt-4 text-base leading-relaxed text-fg-muted">
+            A transparent breakdown of how <strong className="text-fg">SchemaPilot</strong>{" "}
+            combines 5 specialized agents, an isolated ephemeral PostgreSQL engine, and 3
+            non-LLM verification gates inside a unified Next.js 16.5 full-stack monolith.
+          </p>
+        </div>
+
+        {/* Live System Readiness Matrix */}
+        <dl className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {READINESS_MATRIX.map((item) => (
+            <div key={item.label} className="panel min-w-0 p-4">
+              <dt className="font-mono-code text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
+                {item.label}
+              </dt>
+              <dd className="mt-1.5 font-display text-sm font-bold text-fg">{item.val}</dd>
+              <dd className="mt-2 inline-flex items-center gap-1.5 font-mono-code text-[11px] text-ok">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{item.ok}</span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+
+        {/* Section rail + 6 numbered sections */}
+        <div className="mt-12 grid grid-cols-1 gap-8 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-10">
+          <SectionNav
+            items={ARCHITECTURE_SECTIONS.map((sec) => ({
+              id: sec.id,
+              num: sec.num,
+              title: sec.navTitle,
+            }))}
+          />
+
+          <div className="min-w-0 space-y-8">
+            {ARCHITECTURE_SECTIONS.map((sec) => {
+              const Icon = sec.icon;
+              return (
+                <section
+                  key={sec.num}
+                  id={sec.id}
+                  aria-labelledby={`${sec.id}-heading`}
+                  className="panel scroll-mt-24 rounded-3xl p-6 sm:p-8"
+                >
+                  <div className="flex items-start justify-between gap-4 border-b border-line pb-5">
+                    <div className="flex min-w-0 items-start gap-4">
+                      <span
+                        aria-hidden="true"
+                        className="font-display text-3xl font-extrabold leading-none text-amber sm:text-4xl"
+                      >
+                        {sec.num}
+                      </span>
+                      <div className="min-w-0">
+                        <h2
+                          id={`${sec.id}-heading`}
+                          className="font-display text-xl font-bold text-fg sm:text-2xl"
+                        >
+                          {sec.title}
+                        </h2>
+                        <p className="mt-1 text-xs font-semibold text-violet">{sec.subtitle}</p>
+                      </div>
+                    </div>
+                    <div className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-line-strong bg-fg/[0.04] text-amber-tint sm:flex">
+                      <Icon className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                  </div>
+
+                  <p className="mt-5 text-sm leading-relaxed text-fg-muted sm:text-[15px]">
+                    {sec.body}
+                  </p>
+
+                  <dl className="mt-6 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                    {sec.specs.map((spec) => (
+                      <div
+                        key={spec.label}
+                        className="min-w-0 rounded-xl border border-line bg-sunken p-4"
+                      >
+                        <dt className="flex items-center gap-2 font-mono-code text-xs font-bold text-fg">
+                          <Fingerprint
+                            className="h-3.5 w-3.5 shrink-0 text-violet"
+                            aria-hidden="true"
+                          />
+                          <span>{spec.label}</span>
+                        </dt>
+                        <dd className="mt-2 text-xs leading-relaxed text-fg-muted">{spec.desc}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+              );
+            })}
+
+            {/* Modern AI SDK 7.1 Structured Output Code Contract */}
+            <section aria-labelledby="contract-heading">
+              <h2 id="contract-heading" className="mb-3 font-display text-lg font-bold text-fg">
+                Structured Agent Output Contract (AI SDK 7.1 + Zod 4.6)
+              </h2>
+              <SqlCodeBlock
+                title="src/server/agents/optimizer.ts"
+                badge="AI SDK 7.1 · NO DEPRECATED generateObject()"
+                badgeTone="purple"
+                language="ts"
+                maxHeight="max-h-[460px]"
+                code={ZOD_CONTRACT_SAMPLE}
+              />
+            </section>
+
+            {/* Bottom CTA */}
+            <div className="panel flex flex-wrap items-center justify-between gap-4 p-6">
+              <div className="min-w-0">
+                <h2 className="font-display text-lg font-bold text-fg">
+                  Ready to watch all 3 deterministic gates execute live?
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-fg-muted">
+                  Test the Flash Sale Lock Disaster with 1 click — zero login required.
+                </p>
+              </div>
+              <Link
+                href="/playground?preset=flash-sale-lock&autorun=1"
+                className="primary-cta inline-flex min-h-11 items-center gap-2 px-5 py-3 text-xs"
+              >
+                <Terminal className="h-4 w-4" aria-hidden="true" />
+                <span>Launch Live Sandbox</span>
+                <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
