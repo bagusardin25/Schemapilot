@@ -15,12 +15,31 @@ import {
 } from "lucide-react";
 import { SqlCodeBlock } from "@/components/ui/SqlCodeBlock";
 import { SectionNav } from "@/components/architecture/SectionNav";
+import { LiveHealthPanel } from "@/components/architecture/LiveHealthPanel";
+import { PRESET_SCENARIOS } from "@/lib/presets";
 
 export const metadata: Metadata = {
   title: "System Architecture",
   description:
     "Deep-dive into SchemaPilot's 5-agent closed-loop orchestrator, ephemeral PGlite sandbox, 3 deterministic verification gates, and resilient fallback architecture.",
 };
+
+/** Seeding volume and time of the recorded preset runs, read from their trace ("Seeded 55,000 rows across 2 tables in 482 ms …"). */
+const SEEDING = (() => {
+  const runs = PRESET_SCENARIOS.flatMap((p) => {
+    for (const t of p.report.traceLogs) {
+      const m = t.message.match(/^Seeded ([\d,]+) rows across \d+ tables? in (\d+) ms/);
+      if (m) return [{ rows: Number(m[1].replace(/,/g, "")), ms: Number(m[2]) }];
+    }
+    return [];
+  });
+  const fmt = (n: number) => n.toLocaleString("en-US");
+  const span = (values: number[], unit = "") =>
+    Math.min(...values) === Math.max(...values) ? `${fmt(values[0])}${unit}` : `${fmt(Math.min(...values))}–${fmt(Math.max(...values))}${unit}`;
+  return runs.length
+    ? `the recorded preset runs seed ${span(runs.map((r) => r.rows))} rows in ${span(runs.map((r) => r.ms), " ms")}`
+    : "seeding finishes in well under a second for the presets";
+})();
 
 const ARCHITECTURE_SECTIONS = [
   {
@@ -33,7 +52,7 @@ const ARCHITECTURE_SECTIONS = [
     body: "Instead of a monolithic prompt wrapper, SchemaPilot divides PostgreSQL auditing into 5 bounded roles communicating over strict Zod v4 contracts. No agent is allowed to declare its own fix valid — control always passes to non-LLM proof gates.",
     specs: [
       { label: "ProfilerAgent", desc: "Extracts table schemas, foreign keys, READ vs WRITE queries, and filter predicates." },
-      { label: "SeederAgent", desc: "Generates fast generate_series() SQL producing 25k-50k skewed rows with realistic NULLs & hot keys." },
+      { label: "SeederAgent", desc: "Plans generate_series() seeding: 50k rows in the largest table by default (SP_DEFAULT_ROWS, capped at 60k), smaller tables scaled down, foreign keys skewed toward hot parents, realistic NULL fractions." },
       { label: "LockAuditorAgent", desc: "Enriches AST lock classification with production blast-radius impact analysis." },
       { label: "OptimizerAgent", desc: "Authors Expand-Contract DDL, Rollback SQL, partial/covering indexes, and sargable rewrites." },
       { label: "SynthesisAgent", desc: "Injects verified Postgres metrics into a ready-to-merge GitHub PR review comment." },
@@ -44,13 +63,13 @@ const ARCHITECTURE_SECTIONS = [
     id: "sandbox",
     navTitle: "PGlite sandbox",
     title: "Isolated Ephemeral PGlite Sandbox",
-    subtitle: "Real PostgreSQL 16/17 WASM Engine Per Audit Run",
+    subtitle: "Real PostgreSQL Compiled to WASM, One Instance Per Audit",
     icon: Database,
-    body: "Every audit spawns a fresh in-memory @electric-sql/pglite (0.6.1) instance on the Node.js server with SET statement_timeout = '5000', runs ANALYZE after seeding 50,000 rows, and closes cleanly in a finally block.",
+    body: "Every audit boots a fresh in-memory @electric-sql/pglite (0.6.1) instance inside a Node.js worker thread. PGlite cannot enforce statement_timeout inside WASM, so every call runs under a watchdog (15 s by default, SP_STATEMENT_TIMEOUT_MS) that terminates the worker on overrun. Seeding ends with VACUUM ANALYZE on every table, and the sandbox is closed in a finally block whatever the outcome.",
     specs: [
-      { label: "Zero Cross-Judge Contamination", desc: "10 judges clicking Live URL simultaneously each receive an isolated Postgres instance." },
-      { label: "Sub-Second Scale Seeding", desc: "50,000 rows via generate_series() execute in ~600-900ms so Postgres planner chooses realistic plans." },
-      { label: "Zero External DB Risk", desc: "No TCP/SSH credentials required; safe for public hackathon testing." },
+      { label: "Zero Cross-Audit Contamination", desc: "No two audits ever share an instance. By default 2 run at once (SP_MAX_CONCURRENT_AUDITS); the rest wait in a bounded queue of 12 and see their position live." },
+      { label: "Sub-Second Scale Seeding", desc: `generate_series() keeps seeding fast: ${SEEDING}, so the planner picks the plans a production table would get.` },
+      { label: "Zero External DB Risk", desc: "No TCP/SSH credentials and no connection to your database: the schema, migration and workload you paste are all it sees." },
     ],
   },
   {
@@ -62,9 +81,9 @@ const ARCHITECTURE_SECTIONS = [
     icon: ShieldCheck,
     body: "If any gate returns REJECTED, the orchestrator sends exact PostgreSQL errors, lock violations, SHA-256 diffs, or write regression numbers back to OptimizerAgent (bounded to max 3 iterations).",
     specs: [
-      { label: "Gate 1 · Lock & Rollback", desc: "AST scanner rejects ACCESS EXCLUSIVE table rewrites or non-concurrent index builds; tests Expand -> Contract -> Rollback live." },
-      { label: "Gate 2 · SHA-256 Equivalence", desc: "Canonically sorts & hashes READ result sets before vs after optimization — 0% semantic drift allowed." },
-      { label: "Gate 3 · Read/Write Tradeoff", desc: "Median 3x EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON): proves >=1.5x Read speedup while capping Write overhead <= +25%." },
+      { label: "Gate 1 · Lock & Rollback", desc: "libpg-query AST lock rules over expand, contract and rollback, then a live expand -> contract run with table-rewrite detection, intent coverage against the migration as written, and a replayed rollback that must restore the seeded data." },
+      { label: "Gate 2 · SHA-256 Equivalence", desc: "SHA-256 over canonically sorted READ result sets, migration as written vs patch; WRITE receipts (success + affected rows) must match too. Any drift rejects the patch." },
+      { label: "Gate 3 · Read/Write Tradeoff", desc: "Median of 3 EXPLAIN (ANALYZE, BUFFERS) per READ: the target must be >=1.5x faster or touch >=30% fewer buffers, no other read may slow >25%. Writes replay as 500-row batches; per-row executor cost may rise at most +75% (SP_WRITE_BUDGET_PCT)." },
     ],
   },
   {
@@ -76,9 +95,10 @@ const ARCHITECTURE_SECTIONS = [
     icon: Lock,
     body: "Built on Vercel AI SDK 7.1 using the modern generateText({ output: Output.object({ schema }) }) API (replacing deprecated generateObject) with Zod 4.6 validation and multi-provider fallback.",
     specs: [
-      { label: "Primary Model Tier", desc: "Gemini 4 Hydrogen (fast profiling/seeding) + Gemini 4 Neon (deep SQL optimization)." },
-      { label: "Automatic Failover", desc: "On HTTP 429/503/timeout, seamlessly switches to OpenAI GPT-6 Luna / GPT-6.1 Sol and logs the failover event in SSE." },
-      { label: "Guest Rate Limit + BYOK", desc: "10 audits/IP/hour free guest sandbox plus optional x-byok-key header override." },
+      { label: "Primary Model Tier", desc: "Gemini 4 Hydrogen (fast profiling/seeding) + Gemini 4 Neon (deep SQL optimization); every model ID is overridable via SP_MODEL_*." },
+      { label: "Automatic Failover", desc: "On any provider error (429, 503, timeout, or an object that fails the Zod schema) the call moves to OpenAI GPT-6 Luna / GPT-6.1 Sol, and the trace records why." },
+      { label: "Deterministic Last Resort", desc: "With no API key, or when every model fails, each agent falls back to the deterministic engine, so the sandbox, the gates and the proof still run." },
+      { label: "Guest Rate Limit + BYOK", desc: "10 audits/IP/hour for guests, 60 with a key sent per audit in the x-byok-key header, which is never logged or stored." },
     ],
   },
   {
@@ -88,10 +108,11 @@ const ARCHITECTURE_SECTIONS = [
     title: "Real-Time SSE Telemetry & Zero-Timeout Hosting",
     subtitle: "Transparent Live Execution Trace Deployed on Long-Lived Node.js",
     icon: Radio,
-    body: "Every stage transition, PGlite tool execution, gate verdict, and retry diagnostic streams to the UI via Server-Sent Events (GET /api/audits/[id]/stream) hosted on Railway/Render to avoid serverless timeout cutoffs.",
+    body: "Every stage transition, PGlite tool execution, gate verdict, and retry diagnostic streams to the UI via Server-Sent Events (GET /api/audits/[id]/stream). The app is built for a long-lived Node.js host (Railway/Render), so an audit (capped at 6 minutes by default, SP_AUDIT_TIMEOUT_MS) is never cut off by a serverless timeout.",
     specs: [
-      { label: "Shareable Permalinks", desc: "Completed audits persist in SQLite so every verification receipt gets a permanent /reports/[id] URL." },
-      { label: "GitHub Public PR Diffs", desc: "Server-side PR fetcher extracts .sql / Prisma / Drizzle migration files without browser CORS limits." },
+      { label: "Resumable Streams", desc: "Each event carries a sequence id: a reconnect with Last-Event-ID replays only what was missed, and a finished audit answers 204 so EventSource stops retrying." },
+      { label: "Shareable Permalinks", desc: "Completed audits persist in SQLite (SP_DB_PATH) so every verification receipt gets a /reports/[id] URL that survives restarts." },
+      { label: "GitHub Public PR Diffs", desc: "Server-side PR fetcher extracts .sql / Prisma / Drizzle migration files and rebuilds the base schema from a snapshot or from the earlier migrations." },
     ],
   },
   {
@@ -117,26 +138,42 @@ const READINESS_MATRIX = [
   { label: "3D Motion Budget", val: "GSAP 3.15 + Motion 14.14", ok: "0 WebGL · 60fps CSS 3D" },
 ];
 
-const ZOD_CONTRACT_SAMPLE = `import { generateText, Output } from "ai";
-import { google } from "@ai-sdk/google";
-import { z } from "zod";
-
-const OptimizerPatchSchema = z.object({
-  expandMigrationSql: z.string().min(10),
-  contractMigrationSql: z.string(),
-  rollbackSql: z.string().min(10),
-  optimizedQueries: z.array(z.object({
-    queryId: z.string(),
-    sql: z.string(),
+const ZOD_CONTRACT_SAMPLE = `// src/server/agents/optimizer.ts (abridged): the model decides indexes and
+// rewrites; a deterministic assembler writes the expand / contract / rollback SQL,
+// so the patch is lock-safe by construction before the gates even run.
+const DecisionSchema = z.object({
+  strategy: z.string(),
+  rationale: z.string().describe("Read-vs-write tradeoff, citing only measured numbers."),
+  keepIndexes: z.array(z.string()),
+  addCandidates: z.array(z.string()).describe("Measured advisor candidates to add."),
+  customIndexes: z.array(z.object({
+    table: z.string(),
+    columns: z.array(z.string()),
+    include: z.array(z.string()),
+    where: z.string().nullable(), // partial-index predicate
+    reason: z.string(),
   })),
-  tradeoffRationale: z.string(),
+  dropReasons: z.array(z.object({ name: z.string(), reason: z.string() })),
+  queryRewrites: z.array(z.object({ queryId: z.string(), sql: z.string(), note: z.string() })),
 });
 
-const { output } = await generateText({
-  model: google("gemini-4-neon"),
-  output: Output.object({ schema: OptimizerPatchSchema }),
-  prompt: buildDiagnosticPrompt(lockHazards, baselineExplain, previousRejection),
-});`;
+// src/server/llm/providers.ts (abridged): Gemini first, then OpenAI, until one validates.
+for (const ref of ctx.chains[req.tier]) {
+  try {
+    const res = await generateText({
+      model: ref.model,
+      instructions: req.instructions,
+      prompt: req.prompt, // measured baseline + GateFailureDiagnostic on retries
+      output: Output.object({ schema: req.schema, name: req.name }),
+      timeout: config.llm.timeoutMs,
+      abortSignal: ctx.signal,
+    });
+    return { output: res.output, model: ref.modelId, fallback: errors.length > 0, errors };
+  } catch (e) {
+    errors.push(\`\${ref.modelId}: \${describeError(e)}\`); // reported in the SSE trace
+  }
+}
+throw new LlmUnavailableError(errors); // -> the deterministic engine takes over`;
 
 export default function ArchitecturePage() {
   return (
@@ -173,6 +210,8 @@ export default function ArchitecturePage() {
             </div>
           ))}
         </dl>
+
+        <LiveHealthPanel />
 
         {/* Section rail + 6 numbered sections */}
         <div className="mt-12 grid grid-cols-1 gap-8 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-10">
@@ -248,7 +287,7 @@ export default function ArchitecturePage() {
                 Structured Agent Output Contract (AI SDK 7.1 + Zod 4.6)
               </h2>
               <SqlCodeBlock
-                title="src/server/agents/optimizer.ts"
+                title="src/server/agents/optimizer.ts · src/server/llm/providers.ts"
                 badge="AI SDK 7.1 · NO DEPRECATED generateObject()"
                 badgeTone="purple"
                 language="ts"

@@ -97,7 +97,7 @@ export default function ScenariosPage() {
                     </span>
                     <span className="inline-flex items-center gap-1 font-mono-code text-xs text-violet">
                       <Database className="h-3 w-3" aria-hidden="true" />
-                      {formatNum(scenario.rowsCount)} rows
+                      {formatNum(scenario.report.rowsSeeded)} rows seeded
                     </span>
                   </div>
 
@@ -155,7 +155,7 @@ export default function ScenariosPage() {
               Extended Playbooks
             </h2>
             <span className="font-mono-code text-xs text-amber-tint">
-              Mapped to live sandbox engines
+              Patterns proven inside the recorded runs
             </span>
           </div>
 
@@ -172,10 +172,16 @@ export default function ScenariosPage() {
                       <ShieldAlert className="h-3.5 w-3.5 text-amber" aria-hidden="true" />
                       {item.category}
                     </span>
-                    <span className="font-mono-code text-xs text-ok">{item.speedup}</span>
+                    <span className="font-mono-code text-xs text-ok">{item.metric}</span>
                   </div>
                   <h3 className="mt-4 font-display text-lg font-bold text-fg">{item.title}</h3>
                   <p className="mt-2 text-sm leading-relaxed text-fg-muted">{item.description}</p>
+                  {item.evidence ? (
+                    <p className="mt-3 rounded-lg border border-line bg-sunken px-3 py-2 font-mono-code text-[11px] leading-relaxed break-words text-fg-muted">
+                      <span className="sr-only">Recorded evidence: </span>
+                      {item.evidence}
+                    </p>
+                  ) : null}
                 </div>
 
                 <div className="mt-6 flex items-center justify-between gap-3 border-t border-line pt-4 text-xs">
@@ -184,7 +190,7 @@ export default function ScenariosPage() {
                     href={`/playground?preset=${item.mapsToPresetId}&autorun=1`}
                     className="inline-flex min-h-9 items-center gap-1 rounded font-bold text-violet underline-offset-4 hover:underline"
                   >
-                    <span>Test in Sandbox</span>
+                    <span>Re-run Live</span>
                     <span className="sr-only">: {item.title}</span>
                     <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </Link>

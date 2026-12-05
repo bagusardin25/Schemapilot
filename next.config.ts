@@ -5,6 +5,14 @@ const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
+  // Loaded with native Node `require` instead of being bundled: libpg-query and PGlite locate
+  // their .wasm/.data files relative to their own package folder at runtime.
+  serverExternalPackages: ["libpg-query", "@electric-sql/pglite"],
+  // The PGlite worker is started by file path (src/server/sandbox/pglite-worker.mjs), so the
+  // file tracer cannot see it; keep it and PGlite's runtime files in traced deployments.
+  outputFileTracingIncludes: {
+    "/api/**/*": ["./src/server/sandbox/pglite-worker.mjs", "./node_modules/@electric-sql/pglite/dist/**/*"],
+  },
 };
 
 export default nextConfig;

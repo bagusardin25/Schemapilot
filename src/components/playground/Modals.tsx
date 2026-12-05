@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useRef, useState } from "react";
-import { GitPullRequest, KeyRound, Loader2, ShieldCheck } from "lucide-react";
+import { AlertTriangle, GitPullRequest, KeyRound, Loader2, ShieldCheck } from "lucide-react";
 import { PRESET_SCENARIOS } from "@/lib/presets";
+import type { PrDiffResult } from "@/server/github";
 import { Modal, ModalCloseButton } from "@/components/ui/Modal";
 import { cn } from "@/lib/utils";
 
@@ -15,20 +16,22 @@ const INPUT_CLASS = "field mt-1.5 min-h-11 px-3.5 py-2.5 font-mono-code text-bas
 export function GitHubPrModal({
   open,
   onClose,
-  onImportPreset,
+  onImported,
 }: {
   open: boolean;
   onClose: () => void;
-  onImportPreset: (presetId: string, prUrl: string) => void;
+  onImported: (result: PrDiffResult) => void;
 }) {
   const [url, setUrl] = useState(PRESET_SCENARIOS[0].samplePrUrl);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   // Bumped on every submit and on dismiss, so a fetch the user walked away from is dropped.
   const requestRef = useRef(0);
 
   function handleClose() {
     requestRef.current += 1;
     setLoading(false);
+    setError(null);
     onClose();
   }
 
@@ -36,17 +39,28 @@ export function GitHubPrModal({
     e.preventDefault();
     const requestId = ++requestRef.current;
     setLoading(true);
-    await new Promise((r) => setTimeout(r, 550));
+    setError(null);
+    let message: string | null = null;
+    let result: PrDiffResult | null = null;
+    try {
+      const res = await fetch("/api/github/pr-diff", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ prUrl: url.trim() }),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.ok && body) result = body as PrDiffResult;
+      else message = body?.error?.message ?? `Import failed (HTTP ${res.status}).`;
+    } catch {
+      message = "Could not reach the SchemaPilot server.";
+    }
     if (requestRef.current !== requestId) return;
-
-    const lower = url.toLowerCase();
-    const matched = lower.includes("209") || lower.includes("saas")
-      ? "saas-analytics-bottleneck"
-      : lower.includes("904") || lower.includes("ledger") || lower.includes("fintech")
-        ? "fintech-ledger-migration"
-        : "flash-sale-lock";
     setLoading(false);
-    onImportPreset(matched, url);
+    if (!result) {
+      setError(message);
+      return;
+    }
+    onImported(result);
     onClose();
   }
 
@@ -69,7 +83,7 @@ export function GitHubPrModal({
                 Import Public GitHub Pull Request
               </h2>
               <p id="pr-dialog-desc" className="mt-0.5 text-xs leading-relaxed text-fg-muted">
-                Extracts .sql / Prisma / Drizzle migration files directly from PR diff
+                Pulls the .sql migrations (incl. Prisma / Drizzle output) from a public PR and rebuilds the schema they apply to
               </p>
             </div>
           </div>
@@ -96,8 +110,15 @@ export function GitHubPrModal({
             />
           </div>
 
+          {error && (
+            <p role="alert" className="tinted tone-bad flex items-start gap-2 rounded-xl p-3 text-xs leading-relaxed text-fg">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-bad" aria-hidden="true" />
+              <span className="wrap-anywhere">{error}</span>
+            </p>
+          )}
+
           <div>
-            <p className="text-xs text-fg-subtle">Or start from a sample PR:</p>
+            <p className="text-xs text-fg-subtle">Or start from a bundled sample PR (fixture, no GitHub call):</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {PRESET_SCENARIOS.map((p) => (
                 <button
@@ -168,10 +189,14 @@ export function ByokModal({
   const [draftKey, setDraftKey] = useState(apiKey);
 
   const activeProvider = PROVIDERS.find((p) => p.id === selectedProvider) ?? PROVIDERS[0];
+  const trimmed = draftKey.trim();
+  // Same prefixes the server accepts (src/server/llm/providers.ts › detectByokProvider).
+  const formatOk = !trimmed || (selectedProvider === "gemini" ? /^AIza[0-9A-Za-z_\-]{30,}$/ : /^sk-[0-9A-Za-z_\-]{20,}$/).test(trimmed);
 
   function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    onSave(selectedProvider, draftKey.trim());
+    if (!formatOk) return;
+    onSave(selectedProvider, trimmed);
     onClose();
   }
 
@@ -238,8 +263,16 @@ export function ByokModal({
               onChange={(e) => setDraftKey(e.target.value)}
               placeholder={activeProvider.placeholder}
               aria-describedby="byok-key-note"
+              aria-invalid={!formatOk}
               className={INPUT_CLASS}
             />
+            {!formatOk && (
+              <p className="mt-1.5 text-xs text-bad">
+                {selectedProvider === "gemini"
+                  ? "A Gemini key starts with “AIza” and is about 39 characters long."
+                  : "An OpenAI key starts with “sk-”."}
+              </p>
+            )}
           </div>
 
           <div
@@ -266,7 +299,7 @@ export function ByokModal({
             >
               Clear Key
             </button>
-            <button type="submit" className="primary-cta min-h-11 px-5 py-2 text-sm">
+            <button type="submit" disabled={!formatOk} className="primary-cta min-h-11 px-5 py-2 text-sm disabled:opacity-60">
               Save for Session
             </button>
           </div>

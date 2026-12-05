@@ -1,14 +1,25 @@
 import React from "react";
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, XCircle } from "lucide-react";
 import type { QueryEquivalence } from "@/lib/types";
 
-function MatchBadge() {
+/** READ: identical canonical rowsets. WRITE: same outcome and affected-row count before and after. */
+function MatchBadge({ query }: { query: QueryEquivalence }) {
+  const write = query.type === "WRITE";
+  const label = query.matched ? (write ? "COMPATIBLE" : "EXACT MATCH") : write ? "INCOMPATIBLE" : "MISMATCH";
+  const Icon = query.matched ? CheckCircle2 : XCircle;
   return (
-    <span className="tone-ok tone-text inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold [background:color-mix(in_oklab,var(--tone)_20%,transparent)]">
-      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-      EXACT MATCH
+    <span
+      className={`${query.matched ? "tone-ok" : "tone-bad"} tone-text inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold [background:color-mix(in_oklab,var(--tone)_20%,transparent)]`}
+    >
+      <Icon className="h-3 w-3" aria-hidden="true" />
+      {label}
     </span>
   );
+}
+
+function Note({ query }: { query: QueryEquivalence }) {
+  if (!query.note) return null;
+  return <div className="wrap-anywhere mt-1 text-[11px] text-fg-subtle">{query.note}</div>;
 }
 
 function Latency({ query }: { query: QueryEquivalence }) {
@@ -44,8 +55,9 @@ export function EquivalenceTable({
                 <div className="font-bold text-fg">{q.queryId}</div>
                 <div className="wrap-anywhere text-[11px] text-fg-subtle">{q.label}</div>
               </div>
-              <MatchBadge />
+              <MatchBadge query={q} />
             </div>
+            <Note query={q} />
             <dl className="mt-3 space-y-1.5 border-t border-line pt-3">
               {showLatency && (
                 <div className="flex justify-between gap-3">
@@ -63,7 +75,10 @@ export function EquivalenceTable({
               </div>
               <div>
                 <dt className="text-fg-subtle">Canonical SHA-256 digest</dt>
-                <dd className="wrap-anywhere mt-0.5 text-violet">{q.beforeHash}</dd>
+                <dd className="wrap-anywhere mt-0.5 text-violet">
+                  {q.beforeHash}
+                  {!q.matched && q.afterHash !== q.beforeHash && <span className="block text-bad">after: {q.afterHash}</span>}
+                </dd>
               </div>
             </dl>
           </li>
@@ -114,9 +129,13 @@ export function EquivalenceTable({
                 <td className="px-3.5 py-3 text-fg">
                   {q.beforeRows} / {q.afterRows}
                 </td>
-                <td className="wrap-anywhere px-3.5 py-3 text-violet">{q.beforeHash}</td>
+                <td className="wrap-anywhere px-3.5 py-3 text-violet">
+                  {q.beforeHash}
+                  {!q.matched && q.afterHash !== q.beforeHash && <span className="block text-bad">after: {q.afterHash}</span>}
+                </td>
                 <td className="px-3.5 py-3">
-                  <MatchBadge />
+                  <MatchBadge query={q} />
+                  <Note query={q} />
                 </td>
               </tr>
             ))}
