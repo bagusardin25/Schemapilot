@@ -2,20 +2,20 @@
  "id": "rpt-saas-analytics-02",
  "presetId": "saas-analytics-bottleneck",
  "title": "Multi-Tenant SaaS Analytics Bottleneck",
- "createdAt": "2026-12-04T23:39:11.109Z",
+ "createdAt": "2026-12-05T12:35:23.713Z",
  "rowsSeeded": 40025,
  "iterations": 2,
  "maxIterations": 3,
  "primaryModel": "deterministic-engine",
  "fallbackTriggered": false,
- "totalDurationMs": 6232,
+ "totalDurationMs": 6098,
  "totalTokens": 0,
  "summary": {
-  "beforeReadMs": 17.917,
-  "afterReadMs": 1.695,
-  "speedupMultiplier": 10.6,
-  "bufferReductionPct": 97.5,
-  "writeOverheadPct": 46.5,
+  "beforeReadMs": 19.055,
+  "afterReadMs": 1.756,
+  "speedupMultiplier": 10.9,
+  "bufferReductionPct": 97.9,
+  "writeOverheadPct": 50.3,
   "locksEliminated": 4,
   "allGatesPassed": true
  },
@@ -48,7 +48,7 @@
    "impact": "Holds a SHARE lock on telemetry_events for the entire index build: every INSERT, UPDATE and DELETE on telemetry_events waits until it finishes. This table is on the workload's hot path.",
    "remediation": "Use CREATE INDEX CONCURRENTLY outside any transaction block; if a concurrent build fails, drop the INVALID index and retry.",
    "rule": "INDEX_NOT_CONCURRENT",
-   "evidence": "9.69 ms in the sandbox on 40,000 rows"
+   "evidence": "10 ms in the sandbox on 40,000 rows"
   },
   {
    "id": "lh-4",
@@ -67,36 +67,36 @@
  "rollbackSql": "-- Drop new indexes first (CONCURRENTLY, outside transactions)\nDROP INDEX CONCURRENTLY IF EXISTS idx_telemetry_events_workspace_id_event_type_latency_ms_cov;",
  "beforeExplainTree": {
   "nodeType": "HashAggregate",
-  "actualTimeMs": 17.885,
+  "actualTimeMs": 19.015,
   "actualRows": 6,
-  "sharedHitBlocks": 3654,
+  "sharedHitBlocks": 4298,
   "sharedReadBlocks": 0,
   "severity": "danger",
   "children": [
    {
     "nodeType": "Seq Scan",
     "relation": "telemetry_events",
-    "actualTimeMs": 3.234,
-    "actualRows": 218,
-    "sharedHitBlocks": 522,
+    "actualTimeMs": 3.241,
+    "actualRows": 208,
+    "sharedHitBlocks": 614,
     "sharedReadBlocks": 0,
-    "filter": "Filter: ((workspace_id = '11111111-1111-1111-1111-111111111111'::uuid) AND (date(created_at) >= (CURRENT_DATE - '7 days'::interval))) · Rows Removed by Filter: 39782",
+    "filter": "Filter: ((workspace_id = '11111111-1111-1111-1111-111111111111'::uuid) AND (date(created_at) >= (CURRENT_DATE - '7 days'::interval))) · Rows Removed by Filter: 39792",
     "severity": "danger"
    },
    {
     "nodeType": "SubPlan expr_1 → Aggregate",
-    "actualTimeMs": 14.544,
+    "actualTimeMs": 15.648,
     "actualRows": 6,
-    "sharedHitBlocks": 3132,
+    "sharedHitBlocks": 3684,
     "sharedReadBlocks": 0,
     "severity": "danger",
     "children": [
      {
       "nodeType": "Seq Scan",
       "relation": "telemetry_events",
-      "actualTimeMs": 12.978,
+      "actualTimeMs": 14.076,
       "actualRows": 9315,
-      "sharedHitBlocks": 3132,
+      "sharedHitBlocks": 3684,
       "sharedReadBlocks": 0,
       "filter": "Filter: ((workspace_id = e.workspace_id) AND (event_type = e.event_type)) · Rows Removed by Filter: 230688",
       "severity": "danger"
@@ -107,7 +107,7 @@
  },
  "afterExplainTree": {
   "nodeType": "GroupAggregate",
-  "actualTimeMs": 1.674,
+  "actualTimeMs": 1.731,
   "actualRows": 6,
   "sharedHitBlocks": 91,
   "sharedReadBlocks": 0,
@@ -117,11 +117,11 @@
     "nodeType": "Index Only Scan",
     "relation": "telemetry_events",
     "indexName": "idx_telemetry_events_workspace_id_event_type_latency_ms_cov",
-    "actualTimeMs": 1.562,
-    "actualRows": 218,
+    "actualTimeMs": 1.615,
+    "actualRows": 208,
     "sharedHitBlocks": 72,
     "sharedReadBlocks": 0,
-    "filter": "Index Cond: (workspace_id = '11111111-1111-1111-1111-111111111111'::uuid) · Filter: (created_at >= ((CURRENT_DATE - '7 days'::interval))::date) · Rows Removed by Filter: 9097 · Heap Fetches: 0",
+    "filter": "Index Cond: (workspace_id = '11111111-1111-1111-1111-111111111111'::uuid) · Filter: (created_at >= ((CURRENT_DATE - '7 days'::interval))::date) · Rows Removed by Filter: 9107 · Heap Fetches: 0",
     "severity": "warning"
    },
    {
@@ -134,7 +134,7 @@
     "children": [
      {
       "nodeType": "InitPlan minmax_1 → Limit",
-      "actualTimeMs": 0.042,
+      "actualTimeMs": 0.036,
       "actualRows": 6,
       "sharedHitBlocks": 19,
       "sharedReadBlocks": 0,
@@ -144,7 +144,7 @@
         "nodeType": "Index Only Scan Backward",
         "relation": "telemetry_events",
         "indexName": "idx_telemetry_events_workspace_id_event_type_latency_ms_cov",
-        "actualTimeMs": 0.036,
+        "actualTimeMs": 0.03,
         "actualRows": 6,
         "sharedHitBlocks": 19,
         "sharedReadBlocks": 0,
@@ -167,7 +167,7 @@
    "beforeHash": "b9aae7d641c1123ec6dcdcb29fd9332c7eb45e687495d6270d47a4af139f7652",
    "afterHash": "b9aae7d641c1123ec6dcdcb29fd9332c7eb45e687495d6270d47a4af139f7652",
    "matched": true,
-   "beforeMs": 0.0041,
+   "beforeMs": 0.004,
    "afterMs": 0.006,
    "beforeBuffers": 4,
    "afterBuffers": 7.1,
@@ -179,33 +179,33 @@
    "type": "READ",
    "beforeRows": 6,
    "afterRows": 6,
-   "beforeHash": "ef8abb00f94aa9c6b1b1dff00066411ee945f0532a63976225f4bf7ab925437f",
-   "afterHash": "ef8abb00f94aa9c6b1b1dff00066411ee945f0532a63976225f4bf7ab925437f",
+   "beforeHash": "ae3ec500290f5c7ac1d6aac2f103a832b52c876ff260c937830cdc11098021e5",
+   "afterHash": "ae3ec500290f5c7ac1d6aac2f103a832b52c876ff260c937830cdc11098021e5",
    "matched": true,
-   "beforeMs": 17.917,
-   "afterMs": 1.695,
-   "beforeBuffers": 3654,
+   "beforeMs": 19.055,
+   "afterMs": 1.756,
+   "beforeBuffers": 4298,
    "afterBuffers": 91,
-   "method": "SHA-256 of canonical rows (migration as written vs patch) · latency: median of 3 EXPLAIN ANALYZE",
+   "method": "SHA-256 of canonical rows (migration as written vs patch) · latency: median of 3 EXPLAIN ANALYZE, before and after the patch in the same sandbox",
    "optimizedSql": "SELECT e.event_type,\n       COUNT(*) AS total_events,\n       AVG(e.latency_ms) AS avg_latency,\n       (SELECT MAX(e2.latency_ms)\n        FROM telemetry_events e2\n        WHERE e2.workspace_id = e.workspace_id\n          AND e2.event_type = e.event_type) AS peak_latency\nFROM telemetry_events e\nWHERE e.workspace_id = '11111111-1111-1111-1111-111111111111'\n  AND e.created_at >= (CURRENT_DATE - INTERVAL '7 days')::date\nGROUP BY e.workspace_id, e.event_type"
   }
  ],
- "prReviewMarkdown": "## SchemaPilot Verified Audit — PR #209\n\n> **Status:** VERIFIED PASS (all 3 deterministic gates passed in iteration 2)\n> **Sandbox:** Ephemeral PostgreSQL (`PGlite`) · **40,025 seeded rows** · deterministic engine (no LLM)\n\nThe migration as written takes 4 blocking locks (INDEX_NOT_CONCURRENT). The patch passed all three deterministic gates in iteration 2: on 40,025 seeded rows Q1 went from 17.9 ms to 1.7 ms (10.6x, 97.5% fewer buffers) with +46.5% per-row write cost (budget 75%), every result set identical by SHA-256, and a tested rollback.\n\n### Proof Metrics\n| Metric | Before | After | Delta |\n| :--- | ---: | ---: | ---: |\n| Target read (`Q1`) | `17.9 ms` | `1.7 ms` | **10.6x faster** |\n| Shared buffers (`Q1`) | `3,654 blocks` | `91 blocks` | **−97.5%** |\n| Write cost per row (`W1`) | `4.1 µs` | `6 µs` | **+46.5% (budget 75%)** |\n| Result set SHA-256 (`Q1`) | `ef8abb00f9…` | `ef8abb00f9…` | **1/1 READ sets identical** |\n| Blocking lock hazards | `4` | `0` | **zero-downtime safe** |\n\n### Gates (iteration 2)\n- ✅ **Gate 1 · Lock & Rollback** — 0 blocking hazards · expand → contract → rollback executed live (2 statements, no table rewrite) · rollback restored the baseline schema and data\n- ✅ **Gate 2 · SHA-256 Equivalence** — 1/1 READ result sets identical (SHA-256, vs migration as written) · 2 table fingerprints match · 1 WRITE compatible\n- ✅ **Gate 3 · Read/Write Benchmark** — Q1 17.92 → 1.7 ms (10.6x) · buffers −97.5% · write +46.5% (budget 75%)\n\n### Lock hazards in the migration as written\n- **INDEX_NOT_CONCURRENT** (critical, blocking) — `CREATE INDEX idx_ev_ws ON telemetry_events (workspace_id)` → Use CREATE INDEX CONCURRENTLY outside any transaction block; if a concurrent build fails, drop the INVALID index and retry.\n- **INDEX_NOT_CONCURRENT** (critical, blocking) — `CREATE INDEX idx_ev_type ON telemetry_events (event_type)` → Use CREATE INDEX CONCURRENTLY outside any transaction block; if a concurrent build fails, drop the INVALID index and retry.\n- **INDEX_NOT_CONCURRENT** (critical, blocking) — `CREATE INDEX idx_ev_created ON telemetry_events (created_at)` → Use CREATE INDEX CONCURRENTLY outside any transaction block; if a concurrent build fails, drop the INVALID index and retry.\n- **INDEX_NOT_CONCURRENT** (critical, blocking) — `CREATE INDEX idx_ev_payload ON telemetry_events USING GIN (payload)` → Use CREATE INDEX CONCURRENTLY outside any transaction block; if a concurrent build fails, drop the INVALID index and retry.\n\n### Iterations\n- **Iteration 1** (deterministic-engine · Intent-preserving zero-downtime rewrite): REJECTED by Gate 3 · Read/Write Benchmark — WRITE_REGRESSION: write cost +95.6% exceeds the 75% budget\n- **Iteration 2** (deterministic-engine · Write-budget correction: prune + consolidate indexes): PASSED\n\n### Indexes from the migration that the patch replaces\n- `idx_ev_ws` — replaced by idx_telemetry_events_workspace_id_event_type_latency_ms_cov: one composite index serves the workload inside the 75% write budget\n- `idx_ev_type` — replaced by idx_telemetry_events_workspace_id_event_type_latency_ms_cov: one composite index serves the workload inside the 75% write budget\n- `idx_ev_created` — replaced by idx_telemetry_events_workspace_id_event_type_latency_ms_cov: one composite index serves the workload inside the 75% write budget\n- `idx_ev_payload` — no workload query plan uses it; together the migration's indexes cost +95.6% per written row (budget 75%)\n\n### Rollout\n1. Run Phase 1 (expand) during normal traffic: every statement waits at most 2 s for its lock (lock_timeout), so retry on timeout instead of queueing traffic.\n2. Run Phase 3 (validate & contract): VALIDATE CONSTRAINT takes SHARE UPDATE EXCLUSIVE, so reads and writes continue.\n3. Build indexes with CREATE INDEX CONCURRENTLY outside any transaction block, then confirm pg_index.indisvalid and rebuild any INVALID index.\n4. Ship the rewritten queries after the indexes are valid; Gate 2 proved they return identical rows.\n5. Keep rollback.sql at hand: it was executed in the sandbox and restored the baseline schema and data.\n\n<details><summary>Patch SQL (expand · contract · rollback)</summary>\n\n```sql\n-- EXPAND\n-- Index builds: CONCURRENTLY, outside any transaction block (writes keep flowing)\n-- Advisor: Q1 (correlated subquery): equality on workspace_id, event_type; MIN/MAX(latency_ms) read from the end of the index · covering variant: also carries created_at so the other block on telemetry_events can use it\nCREATE INDEX CONCURRENTLY IF NOT EXISTS idx_telemetry_events_workspace_id_event_type_latency_ms_cov ON telemetry_events (workspace_id, event_type, latency_ms) INCLUDE (created_at);\n\n-- CONTRACT\n-- Refresh planner statistics\nANALYZE telemetry_events;\n```\n\n```sql\n-- ROLLBACK\n-- Drop new indexes first (CONCURRENTLY, outside transactions)\nDROP INDEX CONCURRENTLY IF EXISTS idx_telemetry_events_workspace_id_event_type_latency_ms_cov;\n```\n\n</details>\n\n_Generated by SchemaPilot. Every number above was measured in an ephemeral PostgreSQL sandbox; none was written by a language model._",
+ "prReviewMarkdown": "## SchemaPilot Verified Audit — PR #209\n\n> **Status:** VERIFIED PASS (all 3 deterministic gates passed in iteration 2)\n> **Sandbox:** Ephemeral PostgreSQL (`PGlite`) · **40,025 seeded rows** · deterministic engine (no LLM)\n\nThe migration as written takes 4 blocking locks (INDEX_NOT_CONCURRENT). The patch passed all three deterministic gates in iteration 2: on 40,025 seeded rows Q1 went from 19.1 ms to 1.76 ms (10.9x, 97.9% fewer buffers) with +50.3% per-row write cost (budget 75%), every result set identical by SHA-256, and a tested rollback.\n\n### Proof Metrics\n| Metric | Before | After | Delta |\n| :--- | ---: | ---: | ---: |\n| Target read (`Q1`) | `19.1 ms` | `1.76 ms` | **10.9x faster** |\n| Shared buffers (`Q1`) | `4,298 blocks` | `91 blocks` | **−97.9%** |\n| Write cost per row (`W1`) | `4 µs` | `6 µs` | **+50.3% (budget 75%)** |\n| Result set SHA-256 (`Q1`) | `ae3ec50029…` | `ae3ec50029…` | **1/1 READ sets identical** |\n| Blocking lock hazards | `4` | `0` | **zero-downtime safe** |\n\n### Gates (iteration 2)\n- ✅ **Gate 1 · Lock & Rollback** — 0 blocking hazards · expand → contract → rollback executed live (2 statements, no table rewrite) · rollback restored the baseline schema and data\n- ✅ **Gate 2 · SHA-256 Equivalence** — 1/1 READ result sets identical (SHA-256, vs migration as written) · 2 table fingerprints match · 1 WRITE compatible\n- ✅ **Gate 3 · Read/Write Benchmark** — Q1 19.06 → 1.76 ms (10.9x) · buffers −97.9% · write +50.3% (budget 75%)\n\n### Lock hazards in the migration as written\n- **INDEX_NOT_CONCURRENT** (critical, blocking) — `CREATE INDEX idx_ev_ws ON telemetry_events (workspace_id)` → Use CREATE INDEX CONCURRENTLY outside any transaction block; if a concurrent build fails, drop the INVALID index and retry.\n- **INDEX_NOT_CONCURRENT** (critical, blocking) — `CREATE INDEX idx_ev_type ON telemetry_events (event_type)` → Use CREATE INDEX CONCURRENTLY outside any transaction block; if a concurrent build fails, drop the INVALID index and retry.\n- **INDEX_NOT_CONCURRENT** (critical, blocking) — `CREATE INDEX idx_ev_created ON telemetry_events (created_at)` → Use CREATE INDEX CONCURRENTLY outside any transaction block; if a concurrent build fails, drop the INVALID index and retry.\n- **INDEX_NOT_CONCURRENT** (critical, blocking) — `CREATE INDEX idx_ev_payload ON telemetry_events USING GIN (payload)` → Use CREATE INDEX CONCURRENTLY outside any transaction block; if a concurrent build fails, drop the INVALID index and retry.\n\n### Iterations\n- **Iteration 1** (deterministic-engine · Intent-preserving zero-downtime rewrite): REJECTED by Gate 3 · Read/Write Benchmark — WRITE_REGRESSION: write cost +83.6% exceeds the 75% budget\n- **Iteration 2** (deterministic-engine · Write-budget correction: prune + consolidate indexes): PASSED\n\n### Indexes from the migration that the patch replaces\n- `idx_ev_ws` — replaced by idx_telemetry_events_workspace_id_event_type_latency_ms_cov: one composite index serves the workload inside the 75% write budget\n- `idx_ev_type` — replaced by idx_telemetry_events_workspace_id_event_type_latency_ms_cov: one composite index serves the workload inside the 75% write budget\n- `idx_ev_created` — replaced by idx_telemetry_events_workspace_id_event_type_latency_ms_cov: one composite index serves the workload inside the 75% write budget\n- `idx_ev_payload` — no workload query plan uses it; together the migration's indexes cost +83.6% per written row (budget 75%)\n\n### Query rewrites (Gate 2 proved identical rows)\n**Q1** — DATE(e.created_at) >= CURRENT_DATE - INTERVAL '7 days' → e.created_at >= (CURRENT_DATE - INTERVAL '7 days')::date (sargable range on created_at; identical rows in every time zone)\n\n```sql\n-- as written\nSELECT e.event_type,\n       COUNT(*) AS total_events,\n       AVG(e.latency_ms) AS avg_latency,\n       (SELECT MAX(e2.latency_ms)\n        FROM telemetry_events e2\n        WHERE e2.workspace_id = e.workspace_id\n          AND e2.event_type = e.event_type) AS peak_latency\nFROM telemetry_events e\nWHERE e.workspace_id = '11111111-1111-1111-1111-111111111111'\n  AND DATE(e.created_at) >= CURRENT_DATE - INTERVAL '7 days'\nGROUP BY e.workspace_id, e.event_type\n\n-- rewritten\nSELECT e.event_type,\n       COUNT(*) AS total_events,\n       AVG(e.latency_ms) AS avg_latency,\n       (SELECT MAX(e2.latency_ms)\n        FROM telemetry_events e2\n        WHERE e2.workspace_id = e.workspace_id\n          AND e2.event_type = e.event_type) AS peak_latency\nFROM telemetry_events e\nWHERE e.workspace_id = '11111111-1111-1111-1111-111111111111'\n  AND e.created_at >= (CURRENT_DATE - INTERVAL '7 days')::date\nGROUP BY e.workspace_id, e.event_type\n```\n\n### Rollout\n1. Let the CREATE INDEX CONCURRENTLY builds finish outside any transaction block, then confirm pg_index.indisvalid and rebuild any INVALID index before going on.\n2. Ship the rewritten queries after the indexes are valid; Gate 2 proved they return identical rows.\n3. Keep rollback.sql at hand: it was executed in the sandbox and restored the baseline schema and data.\n\n<details><summary>Patch SQL (expand · contract · rollback)</summary>\n\n```sql\n-- EXPAND\n-- Index builds: CONCURRENTLY, outside any transaction block (writes keep flowing)\n-- Advisor: Q1 (correlated subquery): equality on workspace_id, event_type; MIN/MAX(latency_ms) read from the end of the index · covering variant: also carries created_at so the other block on telemetry_events can use it\nCREATE INDEX CONCURRENTLY IF NOT EXISTS idx_telemetry_events_workspace_id_event_type_latency_ms_cov ON telemetry_events (workspace_id, event_type, latency_ms) INCLUDE (created_at);\n\n-- CONTRACT\n-- Refresh planner statistics\nANALYZE telemetry_events;\n```\n\n```sql\n-- ROLLBACK\n-- Drop new indexes first (CONCURRENTLY, outside transactions)\nDROP INDEX CONCURRENTLY IF EXISTS idx_telemetry_events_workspace_id_event_type_latency_ms_cov;\n```\n\n</details>\n\n_Generated by SchemaPilot. Every number above was measured in an ephemeral PostgreSQL sandbox; none was written by a language model._",
  "traceLogs": [
   {
    "id": "ev-4",
-   "timestamp": "00:01.39",
+   "timestamp": "00:01.30",
    "stage": "profiling",
    "agent": "ProfilerAgent",
    "tool": "schema_introspect",
-   "durationMs": 22,
+   "durationMs": 21,
    "status": "ok",
    "message": "Schema applied: 2 tables, 1 foreign key, 3 existing indexes",
    "detail": "telemetry_events(id bigint, workspace_id uuid, event_type text, latency_ms integer, payload jsonb, created_at timestamp with time zone)\nworkspaces(id uuid, slug text, plan text)"
   },
   {
    "id": "ev-5",
-   "timestamp": "00:01.40",
+   "timestamp": "00:01.32",
    "stage": "profiling",
    "agent": "ProfilerAgent",
    "tool": "migration_probe",
@@ -215,7 +215,7 @@
   },
   {
    "id": "ev-6",
-   "timestamp": "00:01.40",
+   "timestamp": "00:01.32",
    "stage": "profiling",
    "agent": "ProfilerAgent",
    "model": "deterministic-engine",
@@ -225,105 +225,105 @@
   },
   {
    "id": "ev-10",
-   "timestamp": "00:01.88",
+   "timestamp": "00:01.80",
    "stage": "seeding",
    "agent": "SeederAgent",
    "tool": "pglite_exec",
-   "durationMs": 474,
+   "durationMs": 480,
    "status": "ok",
-   "message": "Seeded 40,025 rows across 2 tables in 401 ms with generate_series (deterministic generator), then VACUUM ANALYZE",
+   "message": "Seeded 40,025 rows across 2 tables in 407 ms with generate_series (deterministic generator), then VACUUM ANALYZE",
    "detail": "workspaces 25 rows — plan: pro 78.9% · standard 10.5% · enterprise 5.8% · free 4.8%\ntelemetry_events 40,000 rows — workspace_id: → workspaces.id (skewed hot keys); event_type: page.view 29.1% · api.request 20.8% · auth.login 16.1% · billing.charge 13.2% · error.timeout 11.2% · job.run 9.7%; payload: object with keys region; created_at: last 365 days, ascending with insertion order, quiet windows at 7d"
   },
   {
    "id": "ev-14",
-   "timestamp": "00:02.04",
+   "timestamp": "00:01.96",
    "stage": "baseline",
    "agent": "BenchmarkEngine",
    "tool": "pglite_explain",
-   "durationMs": 166,
+   "durationMs": 159,
    "status": "ok",
-   "message": "Baseline on 40,025 rows: Q1 17.9 ms (HashAggregate) · W1 4.3 µs/row · target Q1",
+   "message": "Baseline on 40,025 rows: Q1 17.8 ms (HashAggregate) · W1 4.1 µs/row · target Q1",
    "detail": "Q1: HashAggregate ← Seq Scan on telemetry_events + SubPlan expr_1 → Aggregate ← Seq Scan on telemetry_events · 3654 buffers"
   },
   {
    "id": "ev-15",
-   "timestamp": "00:02.63",
+   "timestamp": "00:02.50",
    "stage": "baseline",
    "agent": "BenchmarkEngine",
    "tool": "pglite_exec",
-   "durationMs": 590,
+   "durationMs": 537,
    "status": "ok",
    "message": "Snapshot of the seeded baseline (6.8 MB): every candidate patch is verified in a fresh sandbox restored from it"
   },
   {
    "id": "ev-16",
-   "timestamp": "00:02.80",
+   "timestamp": "00:02.66",
    "stage": "baseline",
    "agent": "BenchmarkEngine",
    "tool": "pglite_explain",
-   "durationMs": 155,
+   "durationMs": 146,
    "status": "ok",
-   "message": "What-if migration's own indexes: Q1 17.92 → 5.93 ms via idx_ev_created, idx_ev_ws, idx_ev_type · rolled back",
+   "message": "What-if migration's own indexes: Q1 17.77 → 5.58 ms via idx_ev_created, idx_ev_ws, idx_ev_type · rolled back",
    "detail": "CREATE INDEX idx_ev_ws ON telemetry_events (workspace_id);\nCREATE INDEX idx_ev_type ON telemetry_events (event_type);\nCREATE INDEX idx_ev_created ON telemetry_events (created_at);\nCREATE INDEX idx_ev_payload ON telemetry_events USING GIN (payload)"
   },
   {
    "id": "ev-17",
-   "timestamp": "00:02.90",
-   "stage": "baseline",
-   "agent": "BenchmarkEngine",
-   "tool": "pglite_explain",
-   "durationMs": 95,
-   "status": "ok",
-   "message": "What-if idx_telemetry_events_workspace_id_created_at: Q1 17.92 → 7.15 ms via idx_telemetry_events_workspace_id_created_at · rolled back",
-   "detail": "CREATE INDEX idx_telemetry_events_workspace_id_created_at ON telemetry_events (workspace_id, created_at) INCLUDE (event_type, latency_ms)"
-  },
-  {
-   "id": "ev-18",
-   "timestamp": "00:02.99",
+   "timestamp": "00:02.75",
    "stage": "baseline",
    "agent": "BenchmarkEngine",
    "tool": "pglite_explain",
    "durationMs": 93,
    "status": "ok",
-   "message": "What-if idx_telemetry_events_workspace_id_event_type_latency_ms: Q1 17.92 → 2.57 ms via idx_telemetry_events_workspace_id_event_type_latency_ms · rolled back",
+   "message": "What-if idx_telemetry_events_workspace_id_created_at: Q1 17.77 → 6.69 ms via idx_telemetry_events_workspace_id_created_at · rolled back",
+   "detail": "CREATE INDEX idx_telemetry_events_workspace_id_created_at ON telemetry_events (workspace_id, created_at) INCLUDE (event_type, latency_ms)"
+  },
+  {
+   "id": "ev-18",
+   "timestamp": "00:02.84",
+   "stage": "baseline",
+   "agent": "BenchmarkEngine",
+   "tool": "pglite_explain",
+   "durationMs": 93,
+   "status": "ok",
+   "message": "What-if idx_telemetry_events_workspace_id_event_type_latency_ms: Q1 17.77 → 2.79 ms via idx_telemetry_events_workspace_id_event_type_latency_ms · rolled back",
    "detail": "CREATE INDEX idx_telemetry_events_workspace_id_event_type_latency_ms ON telemetry_events (workspace_id, event_type, latency_ms)"
   },
   {
    "id": "ev-19",
-   "timestamp": "00:03.12",
+   "timestamp": "00:02.96",
    "stage": "baseline",
    "agent": "BenchmarkEngine",
    "tool": "pglite_explain",
-   "durationMs": 124,
+   "durationMs": 118,
    "status": "ok",
-   "message": "What-if idx_telemetry_events_workspace_id_event_type_latency_ms_cov: Q1 17.92 → 1.68 ms via idx_telemetry_events_workspace_id_event_type_latency_ms_cov · rolled back",
+   "message": "What-if idx_telemetry_events_workspace_id_event_type_latency_ms_cov: Q1 17.77 → 1.76 ms via idx_telemetry_events_workspace_id_event_type_latency_ms_cov · rolled back",
    "detail": "CREATE INDEX idx_telemetry_events_workspace_id_event_type_latency_ms_cov ON telemetry_events (workspace_id, event_type, latency_ms) INCLUDE (created_at)"
   },
   {
    "id": "ev-20",
-   "timestamp": "00:03.16",
+   "timestamp": "00:03.01",
    "stage": "baseline",
    "agent": "BenchmarkEngine",
    "tool": "write_benchmark",
-   "durationMs": 45,
+   "durationMs": 47,
    "status": "ok",
-   "message": "What-if write cost per row: migration's own indexes +83.8% · idx_telemetry_events_workspace_id_created_at +29.8% · idx_telemetry_events_workspace_id_event_type_latency_ms +35.7% · idx_telemetry_events_workspace_id_event_type_latency_ms_cov +39.6%",
+   "message": "What-if write cost per row: migration's own indexes +89.2% · idx_telemetry_events_workspace_id_created_at +25.3% · idx_telemetry_events_workspace_id_event_type_latency_ms +33.4% · idx_telemetry_events_workspace_id_event_type_latency_ms_cov +38.9%",
    "detail": "Each candidate set is built inside a transaction and the workload's writes are replayed (batched, inside savepoints) before ROLLBACK; the baseline is the cheaper of the measurements taken before and after the what-if phase."
   },
   {
    "id": "ev-23",
-   "timestamp": "00:03.23",
+   "timestamp": "00:03.07",
    "stage": "lock_audit",
    "agent": "LockAuditorAgent",
    "tool": "migration_probe",
-   "durationMs": 65,
+   "durationMs": 66,
    "status": "ok",
-   "message": "Replayed the migration as written on 40,025 rows: 4 statements in 65 ms",
+   "message": "Replayed the migration as written on 40,025 rows: 4 statements in 66 ms",
    "detail": "16ms  CREATE INDEX idx_ev_ws ON telemetry_events (workspace_id)\n21ms  CREATE INDEX idx_ev_type ON telemetry_events (event_type)\n10ms  CREATE INDEX idx_ev_created ON telemetry_events (created_at)\n14ms  CREATE INDEX idx_ev_payload ON telemetry_events USING GIN (payload)"
   },
   {
    "id": "ev-24",
-   "timestamp": "00:03.32",
+   "timestamp": "00:03.16",
    "stage": "lock_audit",
    "agent": "LockAuditorAgent",
    "tool": "ast_lock_scan",
@@ -333,7 +333,7 @@
   },
   {
    "id": "ev-25",
-   "timestamp": "00:03.32",
+   "timestamp": "00:03.16",
    "stage": "lock_audit",
    "agent": "LockAuditorAgent",
    "model": "deterministic-engine",
@@ -343,39 +343,39 @@
   },
   {
    "id": "ev-29",
-   "timestamp": "00:03.32",
+   "timestamp": "00:03.16",
    "stage": "optimizing",
    "agent": "OptimizerAgent",
    "model": "deterministic-engine",
    "status": "info",
    "message": "Iteration 1: Intent-preserving zero-downtime rewrite · 4 indexes (idx_ev_ws, idx_ev_type, idx_ev_created, idx_ev_payload) · 1 query rewrite",
-   "detail": "What-if on the seeded data: the migration's own indexes bring Q1 from 17.9 to 5.93 ms — kept as written, built CONCURRENTLY.\nQuery Q1: DATE(e.created_at) >= CURRENT_DATE - INTERVAL '7 days' → e.created_at >= (CURRENT_DATE - INTERVAL '7 days')::date (sargable range on created_at; identical rows in every time zone)"
+   "detail": "What-if on the seeded data: the migration's own indexes bring Q1 from 17.8 to 5.58 ms — kept as written, built CONCURRENTLY.\nQuery Q1: DATE(e.created_at) >= CURRENT_DATE - INTERVAL '7 days' → e.created_at >= (CURRENT_DATE - INTERVAL '7 days')::date (sargable range on created_at; identical rows in every time zone)"
   },
   {
    "id": "ev-31",
-   "timestamp": "00:04.39",
+   "timestamp": "00:04.22",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "pglite_exec",
-   "durationMs": 124,
+   "durationMs": 95,
    "status": "ok",
-   "message": "expand applied: 4 statements in 124 ms",
-   "detail": "35ms  CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ev_ws ON telemetry_events (workspace_id)\n42ms  CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ev_type ON telemetry_events (event_type)\n15ms  CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ev_created ON telemetry_events (created_at)\n23ms  CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ev_payload ON telemetry_events USING GIN (pay…"
+   "message": "expand applied: 4 statements in 95 ms",
+   "detail": "29ms  CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ev_ws ON telemetry_events (workspace_id)\n26ms  CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ev_type ON telemetry_events (event_type)\n12ms  CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ev_created ON telemetry_events (created_at)\n20ms  CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ev_payload ON telemetry_events USING GIN (pay…"
   },
   {
    "id": "ev-32",
-   "timestamp": "00:04.49",
+   "timestamp": "00:04.31",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "pglite_exec",
-   "durationMs": 96,
+   "durationMs": 87,
    "status": "ok",
-   "message": "contract applied: 1 statement in 96 ms",
-   "detail": "94ms  ANALYZE telemetry_events"
+   "message": "contract applied: 1 statement in 87 ms",
+   "detail": "86ms  ANALYZE telemetry_events"
   },
   {
    "id": "ev-33",
-   "timestamp": "00:04.49",
+   "timestamp": "00:04.31",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "ast_lock_scan",
@@ -385,59 +385,59 @@
   },
   {
    "id": "ev-34",
-   "timestamp": "00:04.52",
+   "timestamp": "00:04.34",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "schema_introspect",
-   "durationMs": 17,
+   "durationMs": 14,
    "status": "ok",
    "message": "Schema intent covered: 4 changes of the migration present"
   },
   {
    "id": "ev-35",
-   "timestamp": "00:04.61",
+   "timestamp": "00:04.42",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "rowset_hash",
-   "durationMs": 89,
+   "durationMs": 86,
    "status": "ok",
    "message": "Hashed 1 READ result set and 2 table fingerprints on the patched sandbox"
   },
   {
    "id": "ev-36",
-   "timestamp": "00:04.64",
+   "timestamp": "00:04.45",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "pglite_explain",
-   "durationMs": 29,
+   "durationMs": 27,
    "status": "ok",
-   "message": "Q1 17.92→6.08 ms (HashAggregate)",
+   "message": "Q1 19.11→5.71 ms (HashAggregate)",
    "detail": "Q1: HashAggregate ← Index Scan on telemetry_events using idx_ev_created + SubPlan expr_1 → Aggregate ← Bitmap Heap Scan on telemetry_events ← BitmapAnd ← Bitmap Index Scan using idx_ev_ws + Bitmap Index Scan using idx_ev_type"
   },
   {
    "id": "ev-37",
-   "timestamp": "00:04.78",
+   "timestamp": "00:04.65",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "rollback_test",
-   "durationMs": 81,
+   "durationMs": 77,
    "status": "ok",
    "message": "Rollback restored the baseline schema and 2 table fingerprints exactly"
   },
   {
    "id": "ev-38",
-   "timestamp": "00:04.83",
+   "timestamp": "00:04.70",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "write_benchmark",
-   "durationMs": 188,
+   "durationMs": 251,
    "status": "rejected",
-   "message": "W1 +95.6% per row (4→7.9 µs) · budget 75%",
-   "detail": "W1: before 2.35 ms (batched) · after 3.92 ms (batched) · after rollback 2.01 ms (batched)"
+   "message": "W1 +83.6% per row (4→7.4 µs) · budget 75%",
+   "detail": "W1: before 2.37 ms (batched) · after 3.70 ms (batched) · after rollback 2.02 ms (batched)"
   },
   {
    "id": "ev-39",
-   "timestamp": "00:04.83",
+   "timestamp": "00:04.70",
    "stage": "verifying",
    "agent": "Gate 1 · Lock & Rollback",
    "status": "ok",
@@ -445,7 +445,7 @@
   },
   {
    "id": "ev-40",
-   "timestamp": "00:04.83",
+   "timestamp": "00:04.70",
    "stage": "verifying",
    "agent": "Gate 2 · SHA-256 Equivalence",
    "status": "ok",
@@ -453,56 +453,56 @@
   },
   {
    "id": "ev-41",
-   "timestamp": "00:04.83",
+   "timestamp": "00:04.70",
    "stage": "verifying",
    "agent": "Gate 3 · Read/Write Benchmark",
    "status": "rejected",
-   "message": "REJECTED (Iter 1): WRITE_REGRESSION: write cost +95.6% exceeds the 75% budget"
+   "message": "REJECTED (Iter 1): WRITE_REGRESSION: write cost +83.6% exceeds the 75% budget"
   },
   {
    "id": "ev-43",
-   "timestamp": "00:04.83",
+   "timestamp": "00:04.70",
    "stage": "verifying",
    "agent": "Orchestrator",
    "status": "retry",
    "message": "Iteration 1 rejected by 1 gate(s) — feeding diagnostics back to OptimizerAgent.",
-   "detail": "Iteration 1 (Intent-preserving zero-downtime rewrite): Gate 1 PASS | Gate 2 PASS | Gate 3 REJECTED\n- Gate 3: WRITE_REGRESSION: write cost +95.6% exceeds the 75% budget\n- Target Q1: 17.92 → 6.08 ms (2.9x), buffers 7% lower (needs ≥ 1.5x or ≥ 30%).\n- Write cost: W1 +95.6% (budget 75%).\n- New indexes: idx_ev_created, idx_ev_payload, idx_ev_type, idx_ev_ws; unused by every READ plan: idx_ev_payload.\n- Plans: Q1 → idx_ev_created, idx_ev_ws, idx_ev_type."
+   "detail": "Iteration 1 (Intent-preserving zero-downtime rewrite): Gate 1 PASS | Gate 2 PASS | Gate 3 REJECTED\n- Gate 3: WRITE_REGRESSION: write cost +83.6% exceeds the 75% budget\n- Target Q1: 19.11 → 5.71 ms (3.3x), buffers 21.4% lower (needs ≥ 1.5x or ≥ 30%).\n- Write cost: W1 +83.6% (budget 75%).\n- New indexes: idx_ev_created, idx_ev_payload, idx_ev_type, idx_ev_ws; unused by every READ plan: idx_ev_payload.\n- Plans: Q1 → idx_ev_created, idx_ev_ws, idx_ev_type."
   },
   {
    "id": "ev-46",
-   "timestamp": "00:04.83",
+   "timestamp": "00:04.70",
    "stage": "optimizing",
    "agent": "OptimizerAgent",
    "model": "deterministic-engine",
    "status": "info",
    "message": "Iteration 2: Write-budget correction: prune + consolidate indexes · 1 index (idx_telemetry_events_workspace_id_event_type_latency_ms_cov) · 1 query rewrite",
-   "detail": "Self-correction after iteration 1: Consolidated 4 indexes (+95.6% write cost) into idx_telemetry_events_workspace_id_event_type_latency_ms_cov (what-if Q1: 1.68 ms vs 6.08 ms measured, what-if write cost +39.6% per row).\nQuery Q1: DATE(e.created_at) >= CURRENT_DATE - INTERVAL '7 days' → e.created_at >= (CURRENT_DATE - INTERVAL '7 days')::date (sargable range on created_at; identical rows in every time zone)\nDropped idx_ev_ws: replaced by idx_telemetry_events_workspace_id_event_type_latency_ms_cov: one composite index serves the workload inside the 75% write budget\nDropped idx_ev_type: replaced by idx_telemetry_events_workspace_id_event_type_latency_ms_cov: one composite index serves the workload inside the 75% write budget\nDropped idx_ev_created: replaced by idx_telemetry_events_workspace_id_event_type_latency_ms_cov: one composite index serves the workload inside the 75% write budget\nDropped idx_ev_payload: no workload query plan uses it; together the migration's indexes cost +95.6% per written row (budget 75%)"
+   "detail": "Self-correction after iteration 1: Consolidated 4 indexes (+83.6% write cost) into idx_telemetry_events_workspace_id_event_type_latency_ms_cov (what-if Q1: 1.76 ms vs 5.71 ms measured, what-if write cost +38.9% per row).\nQuery Q1: DATE(e.created_at) >= CURRENT_DATE - INTERVAL '7 days' → e.created_at >= (CURRENT_DATE - INTERVAL '7 days')::date (sargable range on created_at; identical rows in every time zone)\nDropped idx_ev_ws: replaced by idx_telemetry_events_workspace_id_event_type_latency_ms_cov: one composite index serves the workload inside the 75% write budget\nDropped idx_ev_type: replaced by idx_telemetry_events_workspace_id_event_type_latency_ms_cov: one composite index serves the workload inside the 75% write budget\nDropped idx_ev_created: replaced by idx_telemetry_events_workspace_id_event_type_latency_ms_cov: one composite index serves the workload inside the 75% write budget\nDropped idx_ev_payload: no workload query plan uses it; together the migration's indexes cost +83.6% per written row (budget 75%)"
   },
   {
    "id": "ev-48",
-   "timestamp": "00:05.82",
+   "timestamp": "00:05.71",
    "stage": "verifying",
    "agent": "Gates · Iter 2",
    "tool": "pglite_exec",
-   "durationMs": 67,
+   "durationMs": 62,
    "status": "ok",
-   "message": "expand applied: 1 statement in 67 ms",
-   "detail": "63ms  CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_telemetry_events_workspace_id_event_type_late…"
+   "message": "expand applied: 1 statement in 62 ms",
+   "detail": "57ms  CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_telemetry_events_workspace_id_event_type_late…"
   },
   {
    "id": "ev-49",
-   "timestamp": "00:05.92",
+   "timestamp": "00:05.81",
    "stage": "verifying",
    "agent": "Gates · Iter 2",
    "tool": "pglite_exec",
-   "durationMs": 100,
+   "durationMs": 92,
    "status": "ok",
-   "message": "contract applied: 1 statement in 100 ms",
-   "detail": "98ms  ANALYZE telemetry_events"
+   "message": "contract applied: 1 statement in 92 ms",
+   "detail": "90ms  ANALYZE telemetry_events"
   },
   {
    "id": "ev-50",
-   "timestamp": "00:05.92",
+   "timestamp": "00:05.81",
    "stage": "verifying",
    "agent": "Gates · Iter 2",
    "tool": "ast_lock_scan",
@@ -512,59 +512,59 @@
   },
   {
    "id": "ev-51",
-   "timestamp": "00:05.96",
+   "timestamp": "00:05.84",
    "stage": "verifying",
    "agent": "Gates · Iter 2",
    "tool": "schema_introspect",
-   "durationMs": 18,
+   "durationMs": 14,
    "status": "ok",
    "message": "Schema intent covered: 4 changes of the migration present (4 indexes deliberately replaced)"
   },
   {
    "id": "ev-52",
-   "timestamp": "00:06.04",
+   "timestamp": "00:05.91",
    "stage": "verifying",
    "agent": "Gates · Iter 2",
    "tool": "rowset_hash",
-   "durationMs": 82,
+   "durationMs": 79,
    "status": "ok",
    "message": "Hashed 1 READ result set and 2 table fingerprints on the patched sandbox"
   },
   {
    "id": "ev-53",
-   "timestamp": "00:06.05",
+   "timestamp": "00:05.93",
    "stage": "verifying",
    "agent": "Gates · Iter 2",
    "tool": "pglite_explain",
    "durationMs": 10,
    "status": "ok",
-   "message": "Q1 17.92→1.7 ms (GroupAggregate)",
+   "message": "Q1 19.06→1.76 ms (GroupAggregate)",
    "detail": "Q1: GroupAggregate ← Index Only Scan on telemetry_events using idx_telemetry_events_workspace_id_event_type_latency_ms_cov + SubPlan expr_1 → Result ← InitPlan minmax_1 → Limit ← Index Only Scan Backward on telemetry_events using idx_telemetry_events_workspace_id_event_type_latency_ms_cov"
   },
   {
    "id": "ev-54",
-   "timestamp": "00:06.18",
+   "timestamp": "00:06.05",
    "stage": "verifying",
    "agent": "Gates · Iter 2",
    "tool": "rollback_test",
-   "durationMs": 81,
+   "durationMs": 77,
    "status": "ok",
    "message": "Rollback restored the baseline schema and 2 table fingerprints exactly"
   },
   {
    "id": "ev-55",
-   "timestamp": "00:06.23",
+   "timestamp": "00:06.10",
    "stage": "verifying",
    "agent": "Gates · Iter 2",
    "tool": "write_benchmark",
-   "durationMs": 184,
+   "durationMs": 177,
    "status": "ok",
-   "message": "W1 +46.5% per row (4.1→6 µs) · budget 75%",
-   "detail": "W1: before 2.33 ms (batched) · after 3.01 ms (batched) · after rollback 2.06 ms (batched)"
+   "message": "W1 +50.3% per row (4→6 µs) · budget 75%",
+   "detail": "W1: before 2.43 ms (batched) · after 2.99 ms (batched) · after rollback 1.99 ms (batched)"
   },
   {
    "id": "ev-56",
-   "timestamp": "00:06.23",
+   "timestamp": "00:06.10",
    "stage": "verifying",
    "agent": "Gate 1 · Lock & Rollback",
    "status": "ok",
@@ -572,7 +572,7 @@
   },
   {
    "id": "ev-57",
-   "timestamp": "00:06.23",
+   "timestamp": "00:06.10",
    "stage": "verifying",
    "agent": "Gate 2 · SHA-256 Equivalence",
    "status": "ok",
@@ -580,29 +580,29 @@
   },
   {
    "id": "ev-58",
-   "timestamp": "00:06.23",
+   "timestamp": "00:06.10",
    "stage": "verifying",
    "agent": "Gate 3 · Read/Write Benchmark",
    "status": "ok",
-   "message": "PASS (Iter 2): Q1 17.92 → 1.7 ms (10.6x) · buffers −97.5% · write +46.5% (budget 75%)"
+   "message": "PASS (Iter 2): Q1 19.06 → 1.76 ms (10.9x) · buffers −97.9% · write +50.3% (budget 75%)"
   },
   {
    "id": "ev-63",
-   "timestamp": "00:06.23",
+   "timestamp": "00:06.10",
    "stage": "synthesizing",
    "agent": "SynthesisAgent",
    "model": "deterministic-engine",
    "status": "info",
-   "message": "The migration as written takes 4 blocking locks (INDEX_NOT_CONCURRENT). The patch passed all three deterministic gates in iteration 2: on 40,025 seeded rows Q1 went from 17.9 ms to 1.7 ms (10.6x, 97.5% fewer buffers) with +46.5% per-row write cost (budget 75%), every result set identical by SHA-256, and a tested rollback.",
-   "detail": "Rollout:\n1. Run Phase 1 (expand) during normal traffic: every statement waits at most 2 s for its lock (lock_timeout), so retry on timeout instead of queueing traffic.\n2. Run Phase 3 (validate & contract): VALIDATE CONSTRAINT takes SHARE UPDATE EXCLUSIVE, so reads and writes continue.\n3. Build indexes with CREATE INDEX CONCURRENTLY outside any transaction block, then confirm pg_index.indisvalid and rebuild any INVALID index.\n4. Ship the rewritten queries after the indexes are valid; Gate 2 proved they return identical rows.\n5. Keep rollback.sql at hand: it was executed in the sandbox and restored the baseline schema and data."
+   "message": "The migration as written takes 4 blocking locks (INDEX_NOT_CONCURRENT). The patch passed all three deterministic gates in iteration 2: on 40,025 seeded rows Q1 went from 19.1 ms to 1.76 ms (10.9x, 97.9% fewer buffers) with +50.3% per-row write cost (budget 75%), every result set identical by SHA-256, and a tested rollback.",
+   "detail": "Rollout:\n1. Let the CREATE INDEX CONCURRENTLY builds finish outside any transaction block, then confirm pg_index.indisvalid and rebuild any INVALID index before going on.\n2. Ship the rewritten queries after the indexes are valid; Gate 2 proved they return identical rows.\n3. Keep rollback.sql at hand: it was executed in the sandbox and restored the baseline schema and data."
   },
   {
    "id": "ev-65",
-   "timestamp": "00:06.23",
+   "timestamp": "00:06.10",
    "stage": "synthesizing",
    "agent": "SynthesisAgent",
    "status": "ok",
-   "message": "VERIFIED PASS in 2 iteration(s): 10.6x read speedup, write +46.5%. Report: /reports/rpt-saas-analytics-02"
+   "message": "VERIFIED PASS in 2 iteration(s): 10.9x read speedup, write +50.3%. Report: /reports/rpt-saas-analytics-02"
   }
  ],
  "status": "verified",
@@ -617,8 +617,8 @@
   "deterministic-engine"
  ],
  "prUrl": "https://github.com/pulsemetrics/core-db/pull/209",
- "executiveSummary": "The migration as written takes 4 blocking locks (INDEX_NOT_CONCURRENT). The patch passed all three deterministic gates in iteration 2: on 40,025 seeded rows Q1 went from 17.9 ms to 1.7 ms (10.6x, 97.5% fewer buffers) with +46.5% per-row write cost (budget 75%), every result set identical by SHA-256, and a tested rollback.",
- "rationale": "Self-correction after iteration 1: Consolidated 4 indexes (+95.6% write cost) into idx_telemetry_events_workspace_id_event_type_latency_ms_cov (what-if Q1: 1.68 ms vs 6.08 ms measured, what-if write cost +39.6% per row).\nQuery Q1: DATE(e.created_at) >= CURRENT_DATE - INTERVAL '7 days' → e.created_at >= (CURRENT_DATE - INTERVAL '7 days')::date (sargable range on created_at; identical rows in every time zone)\nDropped idx_ev_ws: replaced by idx_telemetry_events_workspace_id_event_type_latency_ms_cov: one composite index serves the workload inside the 75% write budget\nDropped idx_ev_type: replaced by idx_telemetry_events_workspace_id_event_type_latency_ms_cov: one composite index serves the workload inside the 75% write budget\nDropped idx_ev_created: replaced by idx_telemetry_events_workspace_id_event_type_latency_ms_cov: one composite index serves the workload inside the 75% write budget\nDropped idx_ev_payload: no workload query plan uses it; together the migration's indexes cost +95.6% per written row (budget 75%)",
+ "executiveSummary": "The migration as written takes 4 blocking locks (INDEX_NOT_CONCURRENT). The patch passed all three deterministic gates in iteration 2: on 40,025 seeded rows Q1 went from 19.1 ms to 1.76 ms (10.9x, 97.9% fewer buffers) with +50.3% per-row write cost (budget 75%), every result set identical by SHA-256, and a tested rollback.",
+ "rationale": "Self-correction after iteration 1: Consolidated 4 indexes (+83.6% write cost) into idx_telemetry_events_workspace_id_event_type_latency_ms_cov (what-if Q1: 1.76 ms vs 5.71 ms measured, what-if write cost +38.9% per row).\nQuery Q1: DATE(e.created_at) >= CURRENT_DATE - INTERVAL '7 days' → e.created_at >= (CURRENT_DATE - INTERVAL '7 days')::date (sargable range on created_at; identical rows in every time zone)\nDropped idx_ev_ws: replaced by idx_telemetry_events_workspace_id_event_type_latency_ms_cov: one composite index serves the workload inside the 75% write budget\nDropped idx_ev_type: replaced by idx_telemetry_events_workspace_id_event_type_latency_ms_cov: one composite index serves the workload inside the 75% write budget\nDropped idx_ev_created: replaced by idx_telemetry_events_workspace_id_event_type_latency_ms_cov: one composite index serves the workload inside the 75% write budget\nDropped idx_ev_payload: no workload query plan uses it; together the migration's indexes cost +83.6% per written row (budget 75%)",
  "gates": [
   {
    "gate": "lock_safety",
@@ -638,6 +638,7 @@
    "reason": "1/1 READ result sets identical (SHA-256, vs migration as written) · 2 table fingerprints match · 1 WRITE compatible",
    "metrics": {
     "readsMatched": 1,
+    "readsBrokenByMigration": 0,
     "readsTotal": 1,
     "tablesCompared": 2,
     "writesCompatible": 1
@@ -646,15 +647,18 @@
   {
    "gate": "workload_benchmark",
    "passed": true,
-   "reason": "Q1 17.92 → 1.7 ms (10.6x) · buffers −97.5% · write +46.5% (budget 75%)",
+   "reason": "Q1 19.06 → 1.76 ms (10.9x) · buffers −97.9% · write +50.3% (budget 75%)",
    "metrics": {
     "targetQueryId": "Q1",
-    "beforeMs": 17.917,
-    "afterMs": 1.695,
-    "speedup": 10.6,
-    "bufferReductionPct": 97.5,
-    "writeOverheadPct": 46.5,
-    "writeBudgetPct": 75
+    "beforeMs": 19.055,
+    "afterMs": 1.756,
+    "speedup": 10.9,
+    "bufferReductionPct": 97.9,
+    "writeOverheadPct": 50.3,
+    "writeBudgetPct": 75,
+    "workloadQueries": 2,
+    "alreadyFast": false,
+    "fastQueryMs": 1
    }
   }
  ],
@@ -684,6 +688,7 @@
      "reason": "1/1 READ result sets identical (SHA-256, vs migration as written) · 2 table fingerprints match · 1 WRITE compatible",
      "metrics": {
       "readsMatched": 1,
+      "readsBrokenByMigration": 0,
       "readsTotal": 1,
       "tablesCompared": 2,
       "writesCompatible": 1
@@ -692,20 +697,23 @@
     {
      "gate": "workload_benchmark",
      "passed": false,
-     "reason": "WRITE_REGRESSION: write cost +95.6% exceeds the 75% budget",
+     "reason": "WRITE_REGRESSION: write cost +83.6% exceeds the 75% budget",
      "metrics": {
       "targetQueryId": "Q1",
-      "beforeMs": 17.917,
-      "afterMs": 6.079,
-      "speedup": 2.9,
-      "bufferReductionPct": 7,
-      "writeOverheadPct": 95.6,
-      "writeBudgetPct": 75
+      "beforeMs": 19.111,
+      "afterMs": 5.71,
+      "speedup": 3.3,
+      "bufferReductionPct": 21.4,
+      "writeOverheadPct": 83.6,
+      "writeBudgetPct": 75,
+      "workloadQueries": 2,
+      "alreadyFast": false,
+      "fastQueryMs": 1
      }
     }
    ],
-   "feedback": "Iteration 1 (Intent-preserving zero-downtime rewrite): Gate 1 PASS | Gate 2 PASS | Gate 3 REJECTED\n- Gate 3: WRITE_REGRESSION: write cost +95.6% exceeds the 75% budget\n- Target Q1: 17.92 → 6.08 ms (2.9x), buffers 7% lower (needs ≥ 1.5x or ≥ 30%).\n- Write cost: W1 +95.6% (budget 75%).\n- New indexes: idx_ev_created, idx_ev_payload, idx_ev_type, idx_ev_ws; unused by every READ plan: idx_ev_payload.\n- Plans: Q1 → idx_ev_created, idx_ev_ws, idx_ev_type.",
-   "durationMs": 1511
+   "feedback": "Iteration 1 (Intent-preserving zero-downtime rewrite): Gate 1 PASS | Gate 2 PASS | Gate 3 REJECTED\n- Gate 3: WRITE_REGRESSION: write cost +83.6% exceeds the 75% budget\n- Target Q1: 19.11 → 5.71 ms (3.3x), buffers 21.4% lower (needs ≥ 1.5x or ≥ 30%).\n- Write cost: W1 +83.6% (budget 75%).\n- New indexes: idx_ev_created, idx_ev_payload, idx_ev_type, idx_ev_ws; unused by every READ plan: idx_ev_payload.\n- Plans: Q1 → idx_ev_created, idx_ev_ws, idx_ev_type.",
+   "durationMs": 1537
   },
   {
    "iteration": 2,
@@ -732,6 +740,7 @@
      "reason": "1/1 READ result sets identical (SHA-256, vs migration as written) · 2 table fingerprints match · 1 WRITE compatible",
      "metrics": {
       "readsMatched": 1,
+      "readsBrokenByMigration": 0,
       "readsTotal": 1,
       "tablesCompared": 2,
       "writesCompatible": 1
@@ -740,19 +749,22 @@
     {
      "gate": "workload_benchmark",
      "passed": true,
-     "reason": "Q1 17.92 → 1.7 ms (10.6x) · buffers −97.5% · write +46.5% (budget 75%)",
+     "reason": "Q1 19.06 → 1.76 ms (10.9x) · buffers −97.9% · write +50.3% (budget 75%)",
      "metrics": {
       "targetQueryId": "Q1",
-      "beforeMs": 17.917,
-      "afterMs": 1.695,
-      "speedup": 10.6,
-      "bufferReductionPct": 97.5,
-      "writeOverheadPct": 46.5,
-      "writeBudgetPct": 75
+      "beforeMs": 19.055,
+      "afterMs": 1.756,
+      "speedup": 10.9,
+      "bufferReductionPct": 97.9,
+      "writeOverheadPct": 50.3,
+      "writeBudgetPct": 75,
+      "workloadQueries": 2,
+      "alreadyFast": false,
+      "fastQueryMs": 1
      }
     }
    ],
-   "durationMs": 1399
+   "durationMs": 1401
   }
  ],
  "remainingHazards": 0,
@@ -779,7 +791,7 @@
   },
   {
    "name": "idx_ev_payload",
-   "reason": "no workload query plan uses it; together the migration's indexes cost +95.6% per written row (budget 75%)"
+   "reason": "no workload query plan uses it; together the migration's indexes cost +83.6% per written row (budget 75%)"
   }
  ]
 }
