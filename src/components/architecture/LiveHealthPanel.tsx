@@ -64,12 +64,12 @@ function Tile({
   detail: React.ReactNode;
 }) {
   return (
-    <div className="min-w-0 rounded-xl border border-line bg-sunken p-4">
-      <dt className="flex items-center gap-2 font-mono-code text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-        <Icon className="h-3.5 w-3.5 shrink-0 text-violet" aria-hidden="true" />
+    <div className="min-w-0 rounded-lg border border-line bg-sunken p-4">
+      <dt className="flex items-center gap-2 text-xs text-fg-subtle">
+        <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span>{label}</span>
       </dt>
-      <dd className="mt-2 flex items-center gap-2 font-display text-sm font-bold text-fg">
+      <dd className="mt-2 flex items-center gap-2 text-sm font-medium text-fg">
         <Dot tone={tone} />
         <span className="min-w-0 truncate">{value}</span>
       </dd>
@@ -137,17 +137,17 @@ export function LiveHealthPanel() {
   const configured = providers ? (["google", "openai"] as const).filter((p) => providers[p].configured) : [];
 
   return (
-    <section aria-labelledby="live-health-heading" className="panel mt-6 rounded-3xl p-5 sm:p-6">
+    <section aria-labelledby="live-health-heading" className="card mt-6 p-5 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <Activity className="h-4 w-4 shrink-0 text-amber" aria-hidden="true" />
-          <h2 id="live-health-heading" className="font-display text-base font-bold text-fg">
+          <Activity className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden="true" />
+          <h2 id="live-health-heading" className="text-[15px] font-medium text-fg">
             Live system status
           </h2>
           <span
             role="status"
             aria-live="polite"
-            className={cn("tinted tone-text rounded-full px-2.5 py-0.5 font-mono-code text-[11px] font-bold uppercase", chip.tone)}
+            className={cn("badge", chip.tone !== "tone-neutral" && "tinted", chip.tone)}
           >
             {chip.text}
           </span>
@@ -162,10 +162,10 @@ export function LiveHealthPanel() {
             type="button"
             onClick={() => void fetchHealth(true)}
             disabled={probing}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line-strong px-3 py-1.5 font-mono-code text-[11px] font-bold text-fg transition-colors hover:bg-fg/[0.05] disabled:cursor-wait disabled:opacity-60"
+            className="btn-secondary min-h-9 gap-1.5 px-3 py-1.5 text-[13px] disabled:cursor-wait disabled:opacity-60"
           >
             <RefreshCw className={cn("h-3.5 w-3.5", probing && "animate-spin motion-reduce:animate-none")} aria-hidden="true" />
-            <span>{probing ? "Booting sandbox…" : "Re-probe PGlite"}</span>
+            <span>{probing ? "Booting a sandbox…" : "Probe again"}</span>
           </button>
         </div>
       </div>
@@ -232,8 +232,8 @@ export function LiveHealthPanel() {
       </dl>
 
       {data ? (
-        <p className="mt-4 font-mono-code text-[11px] leading-relaxed text-fg-subtle">
-          Limits in force: {data.limits.auditsPerHourPerIp} audits/IP/hour ({data.limits.byokAuditsPerHourPerIp} with BYOK) · ≤
+        <p className="mt-4 text-xs leading-relaxed text-fg-subtle">
+          Limits in force: {data.limits.auditsPerHourPerIp} audits per IP per hour ({data.limits.byokAuditsPerHourPerIp} with your own key) · ≤
           {data.limits.maxWorkloadQueries} workload queries · ≤{data.limits.maxIterations} iterations · write budget +
           {data.limits.writeBudgetPct}% · audit timeout {data.limits.auditTimeoutSec} s
         </p>

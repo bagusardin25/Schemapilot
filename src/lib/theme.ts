@@ -4,14 +4,14 @@ export const THEME_STORAGE_KEY = "sp-theme";
 
 /**
  * Theme shown to first-time visitors (before they use the toggle).
- * SchemaPilot's signature look is the cosmic night theme, so that stays the default.
+ * SchemaPilot is dark-first; the light "paper" theme is one toggle away.
  */
 export const DEFAULT_THEME: Theme = "dark";
 
 /** Browser chrome colour (mobile address bar) per theme — matches --canvas. */
 export const THEME_COLORS: Record<Theme, string> = {
-  dark: "#040507",
-  light: "#f5f4fa",
+  dark: "#0e0e0d",
+  light: "#faf9f6",
 };
 
 export function isTheme(value: unknown): value is Theme {

@@ -1,0 +1,68 @@
+import React from "react";
+import { PRESET_SCENARIOS } from "@/lib/presets";
+import { formatNum } from "@/lib/utils";
+
+// Aggregates of the three recorded runs (src/lib/showcase). Nothing here is typed in by hand.
+const REPORTS = PRESET_SCENARIOS.map((p) => p.report);
+const sum = (pick: (r: (typeof REPORTS)[number]) => number) => REPORTS.reduce((n, r) => n + pick(r), 0);
+
+const LOCKS_BEFORE = sum((r) => r.summary.locksEliminated);
+const LOCKS_AFTER = sum((r) => r.remainingHazards ?? 0);
+const PEAK_SPEEDUP = Math.max(...REPORTS.map((r) => r.summary.speedupMultiplier));
+const READS = REPORTS.flatMap((r) => r.queryProofs.filter((q) => q.type === "READ"));
+const MATCH_PCT = Math.round((READS.filter((q) => q.matched).length / READS.length) * 100);
+const SLOWEST_S = (Math.max(...REPORTS.map((r) => r.totalDurationMs)) / 1000).toFixed(1);
+const ROWS = sum((r) => r.rowsSeeded);
+const TOKENS = sum((r) => r.totalTokens);
+
+const METRICS: { value: React.ReactNode; label: string }[] = [
+  {
+    value: (
+      <>
+        {LOCKS_BEFORE}
+        <span className="mx-[0.18em] text-fg-subtle">→</span>
+        {LOCKS_AFTER}
+      </>
+    ),
+    label: `blocking locks across the ${REPORTS.length} recorded migrations`,
+  },
+  {
+    value: `${PEAK_SPEEDUP}×`,
+    label: "peak read speedup, measured with EXPLAIN ANALYZE",
+  },
+  {
+    value: `${MATCH_PCT}%`,
+    label: "of rewritten reads return hash-identical rows",
+  },
+  {
+    value: `≤ ${SLOWEST_S} s`,
+    label: `per audit on ${formatNum(ROWS)} seeded rows, ${TOKENS} LLM tokens`,
+  },
+];
+
+export function MetricsBand() {
+  return (
+    <section aria-label="Measured results of the recorded runs" className="border-b border-line">
+      <dl className="mx-auto grid max-w-7xl grid-cols-2 px-4 sm:px-6 lg:grid-cols-4 lg:px-8">
+        {METRICS.map((metric, i) => (
+          <div
+            key={metric.label}
+            className={[
+              "flex min-w-0 flex-col-reverse justify-end gap-3 py-9 sm:py-11",
+              i % 2 === 1 ? "border-l border-line pl-5 sm:pl-8" : "pr-5 sm:pr-8",
+              i >= 2 ? "border-t border-line lg:border-t-0" : "",
+              i === 2 ? "lg:border-l lg:pl-8" : "",
+            ].join(" ")}
+          >
+            <dt className="max-w-[15rem] text-[13px] leading-relaxed text-fg-muted sm:text-sm">
+              {metric.label}
+            </dt>
+            <dd className="display-serif whitespace-nowrap text-[2.25rem] leading-none tracking-[-0.03em] [font-variant-numeric:lining-nums_tabular-nums] sm:text-[2.75rem]">
+              {metric.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}

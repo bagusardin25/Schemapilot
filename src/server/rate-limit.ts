@@ -1,7 +1,7 @@
 /**
- * Sliding-window rate limiter (exact log of hit times per key). In memory and per process,
- * which matches the single long-lived Node server this app is deployed as; kept on globalThis
- * so dev-server reloads do not reset the counters.
+ * Sliding-window rate limiter (exact log of hit times per key). In memory and per process:
+ * exact on a single long-lived Node server, per instance (so looser) on serverless hosts. Kept
+ * on globalThis so dev-server reloads do not reset the counters.
  */
 
 export interface RateDecision {

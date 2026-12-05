@@ -16,8 +16,8 @@ const fintechShowcase = fintechJson as unknown as AuditReport;
 function headline(r: AuditReport, focus: "speed" | "locks" = "speed"): string {
   const s = r.summary;
   return focus === "locks"
-    ? `${s.locksEliminated} Lock Hazards -> 0 · ${s.speedupMultiplier}x Faster`
-    : `${s.beforeReadMs}ms -> ${s.afterReadMs}ms (${s.speedupMultiplier}x)`;
+    ? `${s.locksEliminated} blocking locks → 0 · ${s.speedupMultiplier}× faster`
+    : `${s.beforeReadMs} ms → ${s.afterReadMs} ms · ${s.speedupMultiplier}× faster`;
 }
 
 export const PRESET_SCENARIOS: PresetScenario[] = [
@@ -200,11 +200,11 @@ function rewrittenPredicate(r: AuditReport): string | null {
   return null;
 }
 
-/** Speedup of one READ query of a recorded run, e.g. "47.6x on Q1". */
+/** Speedup of one READ query of a recorded run, e.g. "47.6× on Q1". */
 function querySpeedup(r: AuditReport, queryId: string): string | null {
   const p = r.queryProofs.find((q) => q.queryId === queryId && q.type === "READ");
   if (!p || !(p.afterMs > 0)) return null;
-  return `${Math.round((p.beforeMs / p.afterMs) * 10) / 10}x on ${queryId}`;
+  return `${Math.round((p.beforeMs / p.afterMs) * 10) / 10}× on ${queryId}`;
 }
 
 /** "ALTER COLUMN amount TYPE NUMERIC(18,2)" from the first type-change hazard of a recorded run. */
@@ -233,7 +233,7 @@ export const BONUS_SCENARIOS = [
     category: "Index Strategy",
     severity: "HIGH" as const,
     rowsLabel: `${fmtRows(fintechShowcase.rowsSeeded)} rows · Fintech run`,
-    metric: querySpeedup(fintechShowcase, "Q1") ?? `${fintechShowcase.summary.speedupMultiplier}x`,
+    metric: querySpeedup(fintechShowcase, "Q1") ?? `${fintechShowcase.summary.speedupMultiplier}×`,
     evidence: partialIndexDdl,
     description:
       "Q1 only reads unsettled ledger rows (settled = FALSE), so an index over every row wastes pages and write cost. The Fintech run shows the advisor narrowing the index to that slice and Gate 3 measuring it.",
@@ -245,7 +245,7 @@ export const BONUS_SCENARIOS = [
     category: "Query Rewrite",
     severity: "HIGH" as const,
     rowsLabel: `${fmtRows(saasShowcase.rowsSeeded)} rows · SaaS run`,
-    metric: saasTarget?.matched ? `SHA-256 match · ${saasTarget.afterHash.slice(0, 8)}` : `${saasShowcase.summary.speedupMultiplier}x`,
+    metric: saasTarget?.matched ? `SHA-256 match · ${saasTarget.afterHash.slice(0, 8)}` : `${saasShowcase.summary.speedupMultiplier}×`,
     evidence: rewrittenPredicate(saasShowcase),
     description:
       "Wrapping a column in DATE() hides it from every index on it. The SaaS run rewrites the predicate into a plain range on created_at, and Gate 2 checks the rewrite returns identical rows (SHA-256 over canonical result sets).",
@@ -287,11 +287,4 @@ export function getPresetById(id?: string | null): PresetScenario {
     PRESET_SCENARIOS.find((p) => p.id === id || p.slug === id) ??
     PRESET_SCENARIOS[0]
   );
-}
-
-export function getReportById(reportId: string) {
-  const found = PRESET_SCENARIOS.find(
-    (p) => p.report.id === reportId || p.id === reportId
-  );
-  return (found ?? PRESET_SCENARIOS[0]).report;
 }

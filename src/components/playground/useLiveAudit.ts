@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { eventToTraceEntry, type AuditStreamEvent } from "@/lib/audit-events";
+import { saveLocalReport } from "@/lib/local-reports";
 import type {
   AgentId,
   AgentStatus,
@@ -13,9 +14,11 @@ import type {
 } from "@/lib/types";
 
 /**
- * Client side of the audit protocol: POST /api/audits, then follow
- * /api/audits/[id]/stream with EventSource (which resumes after a dropped connection
- * using Last-Event-ID) and fold every event into the state the playground renders.
+ * Client side of the audit protocol: POST /api/audits in its stream form and fold every
+ * Server-Sent Event of the response body into the state the playground renders. The audit
+ * lives exactly as long as that one request (which is what makes it work on serverless
+ * hosts): aborting the fetch stops it on the server, and the final event carries the full
+ * report, which is also kept in this browser (see local-reports).
  */
 
 export interface AuditInput {
@@ -61,8 +64,6 @@ export interface LiveAuditState {
   report: AuditReport | null;
   problem: ApiProblem | null;
   error: string | null;
-  cancelling: boolean;
-  reconnecting: boolean;
   lastSeq: number;
 }
 
@@ -112,8 +113,6 @@ function idleState(): LiveAuditState {
     report: null,
     problem: null,
     error: null,
-    cancelling: false,
-    reconnecting: false,
     lastSeq: 0,
   };
 }
@@ -131,14 +130,12 @@ type Action =
   | { type: "event"; event: AuditStreamEvent }
   | { type: "report"; report: AuditReport }
   | { type: "tick"; elapsedMs: number }
-  | { type: "connection"; reconnecting: boolean }
-  | { type: "cancelling" }
   | { type: "lost"; message: string; phase?: "error" | "cancelled" };
 
 const ACTIVE: AuditPhase[] = ["starting", "queued", "running"];
 
 function applyEvent(state: LiveAuditState, e: AuditStreamEvent): LiveAuditState {
-  if (e.seq <= state.lastSeq) return state; // replayed after a reconnect
+  if (e.seq <= state.lastSeq) return state; // never applied twice
   const s: LiveAuditState = { ...state, lastSeq: e.seq, elapsedMs: Math.max(state.elapsedMs, e.ts) };
   const entry = eventToTraceEntry(e, state.stage);
   if (entry) s.traceLogs = [...state.traceLogs, entry];
@@ -184,14 +181,12 @@ function applyEvent(state: LiveAuditState, e: AuditStreamEvent): LiveAuditState 
     case "audit_completed":
       s.phase = "completed";
       s.stage = "completed";
-      s.cancelling = false;
       s.rejectionBanner = null;
       break;
     case "audit_error":
       s.phase = e.message.startsWith("Audit stopped") ? "cancelled" : "error";
       s.stage = "error";
       s.error = e.message;
-      s.cancelling = false;
       break;
   }
   return s;
@@ -213,12 +208,8 @@ function reducer(state: LiveAuditState, action: Action): LiveAuditState {
       return { ...state, report: action.report, elapsedMs: Math.round(action.report.totalDurationMs) };
     case "tick":
       return ACTIVE.includes(state.phase) ? { ...state, elapsedMs: Math.max(state.elapsedMs, action.elapsedMs) } : state;
-    case "connection":
-      return state.reconnecting === action.reconnecting ? state : { ...state, reconnecting: action.reconnecting };
-    case "cancelling":
-      return ACTIVE.includes(state.phase) ? { ...state, cancelling: true } : state;
     case "lost":
-      return { ...state, phase: action.phase ?? "error", stage: "error", error: action.message, reconnecting: false, cancelling: false };
+      return { ...state, phase: action.phase ?? "error", stage: "error", error: action.message };
   }
 }
 
@@ -230,60 +221,103 @@ async function readJson(res: Response): Promise<Record<string, unknown> | null> 
   }
 }
 
+/** One Server-Sent Events frame: `event:` name (default "message") and its joined `data:` lines. */
+function parseFrame(text: string): { event: string; data: string } | null {
+  let event = "message";
+  const data: string[] = [];
+  for (const line of text.split("\n")) {
+    if (!line || line.startsWith(":")) continue; // comment (keep-alive)
+    const colon = line.indexOf(":");
+    const field = colon < 0 ? line : line.slice(0, colon);
+    const value = colon < 0 ? "" : line.slice(colon + 1).replace(/^ /, "");
+    if (field === "event") event = value;
+    else if (field === "data") data.push(value);
+  }
+  return data.length ? { event, data: data.join("\n") } : null;
+}
+
 export function useLiveAudit() {
   const [state, dispatch] = useReducer(reducer, undefined, idleState);
-  const esRef = useRef<EventSource | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const tickRef = useRef<number | null>(null);
   const auditIdRef = useRef<string | null>(null);
-  // Bumped on every start/reset so late responses of an abandoned run are ignored.
+  const mountedRef = useRef(false);
+  // Bumped on every start/cancel/reset so late events of an abandoned run are ignored.
   const generationRef = useRef(0);
 
   const stopStream = useCallback(() => {
-    esRef.current?.close();
-    esRef.current = null;
+    abortRef.current?.abort();
+    abortRef.current = null;
     if (tickRef.current !== null) window.clearInterval(tickRef.current);
     tickRef.current = null;
   }, []);
 
-  useEffect(() => stopStream, [stopStream]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      // Deferred: React's development double-mount runs this cleanup and remounts at once,
+      // which must not abort an audit that an entry point (?autorun=1) just started.
+      window.setTimeout(() => {
+        if (!mountedRef.current) stopStream();
+      }, 0);
+    };
+  }, [stopStream]);
 
-  const loadFinalState = useCallback(async (id: string, generation: number) => {
-    const res = await fetch(`/api/audits/${encodeURIComponent(id)}`, { cache: "no-store" }).catch(() => null);
-    if (generation !== generationRef.current) return;
-    const body = res?.ok ? await readJson(res) : null;
-    if (generation !== generationRef.current) return;
-    if (body?.report) dispatch({ type: "report", report: body.report as AuditReport });
-    else if (!res || res.status === 404) dispatch({ type: "lost", message: "The audit is no longer available on the server (it may have restarted). Run it again." });
-    else if (typeof body?.error === "string") dispatch({ type: "lost", message: body.error });
+  const acceptReport = useCallback((report: AuditReport) => {
+    dispatch({ type: "report", report });
+    saveLocalReport(report);
   }, []);
+
+  /** Fallback when the final event came without the report: ask the API for it. */
+  const loadFinalState = useCallback(
+    async (id: string, generation: number) => {
+      const res = await fetch(`/api/audits/${encodeURIComponent(id)}`, { cache: "no-store" }).catch(() => null);
+      if (generation !== generationRef.current) return;
+      const body = res?.ok ? await readJson(res) : null;
+      if (generation !== generationRef.current) return;
+      if (body?.report) acceptReport(body.report as AuditReport);
+      else dispatch({ type: "lost", message: "The audit finished, but its report could not be loaded. Run it again." });
+    },
+    [acceptReport]
+  );
 
   const start = useCallback(
     async (input: AuditInput, byokKey?: string): Promise<string | null> => {
       stopStream();
       const generation = ++generationRef.current;
+      const live = () => generation === generationRef.current;
       auditIdRef.current = null;
       dispatch({ type: "starting" });
 
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
       let res: Response;
       try {
         res = await fetch("/api/audits", {
           method: "POST",
-          headers: { "content-type": "application/json", ...(byokKey ? { "x-byok-key": byokKey } : {}) },
+          headers: {
+            "content-type": "application/json",
+            accept: "text/event-stream",
+            ...(byokKey ? { "x-byok-key": byokKey } : {}),
+          },
           body: JSON.stringify(input),
+          signal: ctrl.signal,
+          cache: "no-store",
         });
       } catch {
-        if (generation === generationRef.current) {
+        if (live() && !ctrl.signal.aborted) {
           dispatch({ type: "problem", problem: { status: 0, code: "network", message: "Could not reach the SchemaPilot server. Check your connection and try again." } });
         }
         return null;
       }
-      const body = await readJson(res);
-      if (generation !== generationRef.current) {
-        // Abandoned while the request was in flight: stop the audit the server just queued.
-        if (res.ok && body?.auditId) void fetch(`/api/audits/${encodeURIComponent(String(body.auditId))}`, { method: "DELETE" }).catch(() => null);
+      if (!live()) {
+        ctrl.abort();
         return null;
       }
-      if (!res.ok || !body) {
+      if (!res.ok || !res.body || !(res.headers.get("content-type") ?? "").includes("text/event-stream")) {
+        const body = await readJson(res);
+        if (!live()) return null;
         const err = (body?.error ?? {}) as Partial<ApiProblem>;
         dispatch({
           type: "problem",
@@ -292,56 +326,74 @@ export function useLiveAudit() {
         return null;
       }
 
-      const id = String(body.auditId);
-      auditIdRef.current = id;
-      dispatch({ type: "accepted", auditId: id, queued: body.status === "queued", queuePosition: Number(body.queuePosition ?? 0) });
-
       const t0 = performance.now();
       tickRef.current = window.setInterval(() => dispatch({ type: "tick", elapsedMs: performance.now() - t0 }), 250);
 
-      const es = new EventSource(String(body.streamUrl));
-      esRef.current = es;
-      es.onopen = () => dispatch({ type: "connection", reconnecting: false });
-      es.onmessage = (m) => {
-        if (generation !== generationRef.current) return;
-        let event: AuditStreamEvent;
+      let ended = false;
+      const handleFrame = (text: string) => {
+        const frame = parseFrame(text);
+        if (!frame) return;
+        let data: Record<string, unknown>;
         try {
-          event = JSON.parse(m.data) as AuditStreamEvent;
+          data = JSON.parse(frame.data) as Record<string, unknown>;
         } catch {
           return;
         }
+        if (frame.event === "accepted") {
+          auditIdRef.current = String(data.auditId);
+          dispatch({ type: "accepted", auditId: auditIdRef.current, queued: data.status === "queued", queuePosition: Number(data.queuePosition ?? 0) });
+          return;
+        }
+        if (frame.event !== "message") return;
+        const event = data as unknown as AuditStreamEvent;
         dispatch({ type: "event", event });
-        if (event.type === "audit_completed" || event.type === "audit_error") {
-          stopStream();
-          if (event.type === "audit_completed") void loadFinalState(id, generation);
+        if (event.type === "audit_completed") {
+          ended = true;
+          if (event.report) acceptReport(event.report);
+          else void loadFinalState(event.auditId, generation);
+        } else if (event.type === "audit_error") {
+          ended = true;
         }
       };
-      es.onerror = () => {
-        if (generation !== generationRef.current) return;
-        if (es.readyState === EventSource.CLOSED) {
-          // The server refused the stream (e.g. 404 after a restart): ask the API what happened.
-          stopStream();
-          void loadFinalState(id, generation);
-        } else {
-          dispatch({ type: "connection", reconnecting: true });
+
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = "";
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done || !live()) break;
+          buffer += value.replace(/\r/g, "");
+          let cut: number;
+          while ((cut = buffer.indexOf("\n\n")) >= 0) {
+            const text = buffer.slice(0, cut);
+            buffer = buffer.slice(cut + 2);
+            handleFrame(text);
+          }
         }
-      };
-      return id;
+      } catch {
+        // aborted by cancel/reset/unmount, or the connection dropped (handled below)
+      } finally {
+        reader.releaseLock();
+        if (live()) stopStream();
+      }
+      if (live() && !ended) {
+        dispatch({ type: "lost", message: "The connection to the audit dropped before it finished, so the server stopped it. Run it again." });
+      }
+      return auditIdRef.current;
     },
-    [loadFinalState, stopStream]
+    [acceptReport, loadFinalState, stopStream]
   );
 
+  /** Closing the request is the cancellation: the server stops the audit when its client leaves. */
   const cancel = useCallback(async () => {
-    const id = auditIdRef.current;
-    if (!id) {
-      // Still waiting for POST /api/audits: abandon it.
-      generationRef.current++;
-      stopStream();
-      dispatch({ type: "lost", message: "Audit stopped before it started.", phase: "cancelled" });
-      return;
-    }
-    dispatch({ type: "cancelling" });
-    await fetch(`/api/audits/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => null);
+    const started = auditIdRef.current !== null;
+    generationRef.current++;
+    stopStream();
+    dispatch({
+      type: "lost",
+      message: started ? "Audit stopped: cancelled by the user." : "Audit stopped before it started.",
+      phase: "cancelled",
+    });
   }, [stopStream]);
 
   const reset = useCallback(() => {

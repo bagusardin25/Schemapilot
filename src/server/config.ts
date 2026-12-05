@@ -10,6 +10,9 @@ function num(value: string | undefined, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
+/** Vercel sets VERCEL=1 in its functions; a function there ends after maxDuration (300 s on Hobby). */
+const onVercel = !!process.env.VERCEL;
+
 /**
  * Runtime configuration. Everything is overridable through environment variables so the
  * deployment (Railway/Render) can tune limits and model IDs without a code change.
@@ -17,7 +20,7 @@ function num(value: string | undefined, fallback: number): number {
 export const config = {
   /** Closed-loop budget: optimizer attempts before reporting a partial proof. */
   maxIterations: 3,
-  /** Concurrent PGlite sandboxes (each audit holds ~300 MB while it runs). */
+  /** Concurrent audits. Each peaks at ~500 MB on top of the ~100 MB idle process (measured: ~630 MB with 1, ~1 GB with 2). */
   maxConcurrentAudits: int(process.env.SP_MAX_CONCURRENT_AUDITS, 2, 1),
   maxQueuedAudits: int(process.env.SP_MAX_QUEUED_AUDITS, 12, 0),
   /** Guest mode: audits per IP per hour on the server's keys. */
@@ -27,7 +30,13 @@ export const config = {
   maxWorkloadQueries: 8,
   maxInputBytes: 50_000,
   /** Hard ceiling for one audit, LLM calls included; the run is cancelled past it. */
-  auditTimeoutMs: int(process.env.SP_AUDIT_TIMEOUT_MS, 360_000, 30_000),
+  auditTimeoutMs: int(process.env.SP_AUDIT_TIMEOUT_MS, onVercel ? 270_000 : 360_000, 30_000),
+  /**
+   * Ceiling for one streaming POST /api/audits request, queue wait included (0 = none). On
+   * Vercel it stays under the route's 300 s maxDuration so the client still receives the
+   * audit_error instead of a cut connection.
+   */
+  streamBudgetMs: int(process.env.SP_STREAM_BUDGET_MS, onVercel ? 285_000 : 0, 0),
   /** Finished runs stay in memory (for SSE replay) this long; reports live on in the store. */
   runRetentionMs: int(process.env.SP_RUN_RETENTION_MS, 30 * 60_000, 60_000),
 

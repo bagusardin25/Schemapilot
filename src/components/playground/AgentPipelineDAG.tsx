@@ -2,21 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import {
-  CheckCircle2,
-  ChevronDown,
-  Cpu,
-  Database,
-  Fingerprint,
-  Gauge,
-  Loader2,
-  Lock,
-  RotateCcw,
-  ShieldAlert,
-  Sparkles,
-  Terminal,
-  XCircle,
-} from "lucide-react";
+import { Check, ChevronDown, Loader2, RotateCcw, ShieldAlert, X } from "lucide-react";
 import type {
   AgentId,
   AgentStatus,
@@ -41,18 +27,18 @@ interface AgentPipelineDAGProps {
   traceLogs: TraceLogEntry[];
 }
 
-const AGENTS: { id: AgentId; label: string; short: string; role: string }[] = [
-  { id: "profiler", label: "Profiler", short: "01", role: "DDL & Workload" },
-  { id: "seeder", label: "Seeder", short: "02", role: "50k Rows" },
-  { id: "lock_auditor", label: "Lock Audit", short: "03", role: "AST Rules" },
-  { id: "optimizer", label: "Optimizer", short: "04", role: "Patch Author" },
-  { id: "synthesizer", label: "Synthesizer", short: "05", role: "PR Proof" },
+const AGENTS: { id: AgentId; label: string; role: string }[] = [
+  { id: "profiler", label: "Profiler", role: "Schema and workload" },
+  { id: "seeder", label: "Seeder", role: "Synthetic rows" },
+  { id: "lock_auditor", label: "Lock audit", role: "AST lock rules" },
+  { id: "optimizer", label: "Optimizer", role: "Writes the patch" },
+  { id: "synthesizer", label: "Synthesizer", role: "Proof report" },
 ];
 
-const GATES: { id: GateId; label: string; sub: string; icon: typeof Lock }[] = [
-  { id: "lock_safety", label: "Gate 1 · Lock & Rollback", sub: "Zero-Downtime AST", icon: Lock },
-  { id: "semantic_equivalence", label: "Gate 2 · SHA-256 Match", sub: "0% Semantic Drift", icon: Fingerprint },
-  { id: "workload_benchmark", label: "Gate 3 · EXPLAIN Plan", sub: "Read vs Write Budget", icon: Gauge },
+const GATES: { id: GateId; label: string; sub: string }[] = [
+  { id: "lock_safety", label: "Lock and rollback", sub: "Expand, contract and rollback replayed" },
+  { id: "semantic_equivalence", label: "SHA-256 match", sub: "Result sets hashed before and after" },
+  { id: "workload_benchmark", label: "EXPLAIN benchmark", sub: "Read speedup against the write budget" },
 ];
 
 const STAGE_LABEL: Record<AuditStage, string> = {
@@ -68,12 +54,13 @@ const STAGE_LABEL: Record<AuditStage, string> = {
   error: "Error",
 };
 
-const AGENT_SURFACE: Record<AgentStatus, string> = {
-  running: "tinted tone-violet border-brand-bright dark:shadow-[0_0_24px_rgba(85,34,223,0.35)]",
-  retrying: "tinted tone-amber border-amber dark:shadow-[0_0_20px_rgba(244,166,11,0.3)]",
-  passed: "tinted tone-ok",
-  error: "tinted tone-bad",
-  idle: "border border-line bg-surface-2",
+/** Progress rail above each agent. */
+const AGENT_RAIL: Record<AgentStatus, string> = {
+  running: "bg-accent",
+  retrying: "bg-amber",
+  passed: "bg-ok-solid",
+  error: "bg-bad-solid",
+  idle: "bg-line-strong",
 };
 
 const AGENT_STATUS_TEXT: Record<AgentStatus, string> = {
@@ -84,30 +71,44 @@ const AGENT_STATUS_TEXT: Record<AgentStatus, string> = {
   idle: "waiting",
 };
 
-const GATE_SURFACE: Record<GateStatus, string> = {
-  passed: "tinted tone-ok",
-  rejected: "tinted tone-bad dark:shadow-[0_0_20px_rgba(239,68,68,0.22)]",
-  running: "tinted tone-amber",
-  idle: "tone-neutral border border-line bg-surface-2",
+const GATE_TONE: Record<GateStatus, string> = {
+  passed: "tone-ok",
+  rejected: "tone-bad",
+  running: "tone-accent",
+  idle: "tone-neutral",
 };
 
 const GATE_VERDICT: Record<GateStatus, string> = {
-  passed: "PASS",
-  rejected: "REJECTED",
-  running: "VERIFY",
-  idle: "WAIT",
+  passed: "Pass",
+  rejected: "Rejected",
+  running: "Checking",
+  idle: "Waiting",
 };
 
-const TRACE_SURFACE: Record<TraceLogEntry["status"], string> = {
-  rejected: "tinted tone-bad",
-  retry: "tinted tone-amber",
-  fallback: "tinted tone-amber",
-  ok: "tinted tone-ok",
-  info: "border border-line bg-fg/[0.02]",
+/** Left rule of a trace row: only verdicts that need attention are marked. */
+const TRACE_RULE: Record<TraceLogEntry["status"], string> = {
+  rejected: "border-bad-solid",
+  retry: "border-amber",
+  fallback: "border-amber",
+  ok: "border-transparent",
+  info: "border-transparent",
 };
 
-const CHIP_CLASS =
-  "inline-flex items-center gap-1.5 rounded-full border border-line bg-fg/[0.04] px-2.5 py-1 text-fg-muted";
+function TraceGlyph({ status }: { status: TraceLogEntry["status"] }) {
+  if (status === "rejected") {
+    return (
+      <>
+        <X className="h-3.5 w-3.5 text-bad" aria-hidden="true" />
+        <span className="sr-only">Rejected</span>
+      </>
+    );
+  }
+  if (status === "ok") return <Check className="h-3.5 w-3.5 text-ok" aria-hidden="true" />;
+  if (status === "retry" || status === "fallback") {
+    return <RotateCcw className="h-3.5 w-3.5 text-amber" aria-hidden="true" />;
+  }
+  return <span aria-hidden="true" className="h-1 w-1 rounded-full bg-fg-faint" />;
+}
 
 export function AgentPipelineDAG({
   stage,
@@ -137,158 +138,153 @@ export function AgentPipelineDAG({
     wasLiveRef.current = live;
   }, [traceLogs.length, live, traceExpanded]);
 
+  const stageTone = stage === "completed" ? "tone-ok" : stage === "error" ? "tone-bad" : live ? "tone-accent" : "";
+
   return (
-    <section aria-labelledby="pipeline-heading" className="panel p-4 sm:p-5">
-      {/* Top Telemetry Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3.5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand/15 text-violet ring-1 ring-brand/40">
-            <Cpu className="h-4 w-4" aria-hidden="true" />
-          </div>
-          <div className="min-w-0">
-            <h2 id="pipeline-heading" className="font-display text-sm font-bold tracking-tight text-fg">
-              Live Multi-Agent Orchestrator &amp; Proof Gates
-            </h2>
-            <p className="font-mono-code text-xs text-fg-subtle">
-              Stage:{" "}
-              <span className="font-semibold uppercase text-violet">{STAGE_LABEL[stage]}</span>
-              {" · "}Model: <span className="text-amber">{activeModel}</span>
-            </p>
-          </div>
+    <section aria-labelledby="pipeline-heading" className="panel overflow-hidden">
+      {/* Run header */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line px-4 py-3 sm:px-5">
+        <div className="flex min-w-0 items-center gap-3">
+          <h2 id="pipeline-heading" className="text-sm font-medium text-fg">
+            Audit run
+          </h2>
+          <span className={cn("badge", stageTone && "tinted", stageTone)}>
+            <span aria-hidden="true" className={cn("dot", stageTone, live && "dot-live")} />
+            {STAGE_LABEL[stage]}
+          </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 font-mono-code text-xs">
-          <span className={CHIP_CLASS}>
-            <Database className="h-3 w-3 text-violet" aria-hidden="true" />
-            {rowsSeeded > 0 ? `${formatNum(rowsSeeded)} rows` : "Standby"}
-          </span>
-          <span
-            className={cn(
-              iteration > 1 ? "tinted tone-amber tone-text rounded-full px-2.5 py-1" : CHIP_CLASS
-            )}
-          >
-            Iter {iteration}/{maxIterations}
-          </span>
-          <span className={CHIP_CLASS}>{(elapsedMs / 1000).toFixed(2)}s</span>
+        <dl className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-subtle">
+          <div className="flex items-center gap-1.5">
+            <dt className="sr-only">Rows seeded</dt>
+            <dd className="font-mono-code text-fg-muted">
+              {rowsSeeded > 0 ? `${formatNum(rowsSeeded)} rows` : "No rows yet"}
+            </dd>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <dt>Iteration</dt>
+            <dd className={cn("font-mono-code", iteration > 1 ? "text-amber-tint" : "text-fg-muted")}>
+              {iteration}/{maxIterations}
+            </dd>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <dt className="sr-only">Elapsed</dt>
+            <dd className="font-mono-code text-fg-muted">{(elapsedMs / 1000).toFixed(2)} s</dd>
+          </div>
+          <div className="hidden items-center gap-1.5 sm:flex">
+            <dt className="sr-only">Model</dt>
+            <dd className="font-mono-code text-fg-muted">{activeModel}</dd>
+          </div>
           {totalTokens > 0 && (
-            <span className={cn(CHIP_CLASS, "hidden sm:inline-flex")}>
-              {formatNum(totalTokens)} tok
-            </span>
+            <div className="hidden items-center gap-1.5 sm:flex">
+              <dt className="sr-only">Tokens</dt>
+              <dd className="font-mono-code text-fg-muted">{formatNum(totalTokens)} tokens</dd>
+            </div>
           )}
-        </div>
+        </dl>
       </div>
 
-      {/* 5-Agent Node Pipeline */}
-      <ol aria-label="Agents" className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-        {AGENTS.map((agent) => {
+      {/* Agents */}
+      <ol aria-label="Agents" className="grid grid-cols-2 gap-x-3 gap-y-4 px-4 py-4 sm:grid-cols-5 sm:px-5">
+        {AGENTS.map((agent, i) => {
           const st = agentStatuses[agent.id];
           return (
-            <motion.li
-              key={agent.id}
-              animate={st === "running" ? { scale: [1, 1.025, 1] } : { scale: 1 }}
-              transition={{ duration: 1.2, repeat: st === "running" ? Infinity : 0 }}
-              className={cn(
-                "relative rounded-xl p-2.5 transition-colors duration-300",
-                AGENT_SURFACE[st]
-              )}
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-mono-code text-[11px] font-bold text-violet">
-                  {agent.short}
+            <li key={agent.id} className="min-w-0">
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "block h-0.5 rounded-full transition-colors duration-300",
+                  AGENT_RAIL[st],
+                  st === "running" && "dot-live"
+                )}
+              />
+              <div className="mt-2.5 flex min-h-4 items-center justify-between gap-2">
+                <span aria-hidden="true" className="font-mono-code text-[11px] leading-none text-fg-subtle">
+                  0{i + 1}
                 </span>
                 {st === "running" && (
                   <Loader2
-                    className="h-3.5 w-3.5 animate-spin text-violet motion-reduce:animate-none"
+                    className="h-3.5 w-3.5 shrink-0 animate-spin text-accent motion-reduce:animate-none"
                     aria-hidden="true"
                   />
                 )}
                 {st === "retrying" && (
                   <RotateCcw
-                    className="h-3.5 w-3.5 animate-spin text-amber motion-reduce:animate-none"
+                    className="h-3.5 w-3.5 shrink-0 animate-spin text-amber motion-reduce:animate-none"
                     aria-hidden="true"
                   />
                 )}
-                {st === "passed" && (
-                  <CheckCircle2 className="h-3.5 w-3.5 text-ok" aria-hidden="true" />
-                )}
-                {st === "error" && <XCircle className="h-3.5 w-3.5 text-bad" aria-hidden="true" />}
-                {st === "idle" && (
-                  <span aria-hidden="true" className="h-2 w-2 rounded-full bg-fg/25" />
-                )}
+                {st === "passed" && <Check className="h-3.5 w-3.5 shrink-0 text-ok" aria-hidden="true" />}
+                {st === "error" && <X className="h-3.5 w-3.5 shrink-0 text-bad" aria-hidden="true" />}
               </div>
-              <div className="mt-1.5 text-xs font-bold text-fg">
+              <p className="mt-1 text-[13px] font-medium leading-snug text-fg">
                 {agent.label}
                 <span className="sr-only">: {AGENT_STATUS_TEXT[st]}</span>
-              </div>
-              <div className="font-mono-code text-[11px] text-fg-muted">{agent.role}</div>
-            </motion.li>
+              </p>
+              <p className="mt-0.5 text-xs leading-snug text-fg-subtle">{agent.role}</p>
+            </li>
           );
         })}
       </ol>
 
-      {/* 3 Deterministic Verification Gate Badges */}
-      <ul aria-label="Verification gates" className="mt-3 grid gap-2.5 sm:grid-cols-3">
-        {GATES.map((gate) => {
-          const Icon = gate.icon;
+      {/* Deterministic gates */}
+      <ul
+        aria-label="Verification gates"
+        className="grid grid-cols-1 divide-y divide-line border-t border-line sm:grid-cols-3 sm:divide-x sm:divide-y-0"
+      >
+        {GATES.map((gate, i) => {
           const gs = gateStatuses[gate.id];
           return (
-            <li
-              key={gate.id}
-              className={cn(
-                "flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 transition-colors duration-300",
-                GATE_SURFACE[gs]
-              )}
-            >
-              <div className="tone-text flex min-w-0 items-center gap-2.5">
-                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <div className="min-w-0">
-                  <div className="text-xs font-bold leading-tight">{gate.label}</div>
-                  <div className="font-mono-code text-[11px] text-fg-muted">{gate.sub}</div>
-                </div>
+            <li key={gate.id} className="min-w-0 px-4 py-3.5 sm:px-5">
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-mono-code text-[11px] text-fg-subtle">Gate {i + 1}</span>
+                <span className={cn("badge shrink-0", gs !== "idle" && "tinted", GATE_TONE[gs])}>
+                  {gs === "passed" && <Check className="h-3 w-3" aria-hidden="true" />}
+                  {gs === "rejected" && <X className="h-3 w-3" aria-hidden="true" />}
+                  {gs === "running" && (
+                    <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                  )}
+                  {GATE_VERDICT[gs]}
+                </span>
               </div>
-
-              <span className="tone-text shrink-0 rounded-full px-2 py-0.5 font-mono-code text-[11px] font-bold uppercase [background:color-mix(in_oklab,var(--tone)_20%,transparent)]">
-                {GATE_VERDICT[gs]}
-              </span>
+              <p className="mt-2 text-[13px] font-medium leading-snug text-fg">{gate.label}</p>
+              <p className="mt-0.5 text-xs leading-snug text-fg-subtle">{gate.sub}</p>
             </li>
           );
         })}
       </ul>
 
-      {/* Live Self-Correction Banner when a Gate Rejects Iteration 1 */}
+      {/* Self-correction notice when a gate rejects an iteration */}
       <AnimatePresence>
         {rejectionBanner && (
           <motion.div
-            initial={{ opacity: 0, y: -8, height: 0 }}
-            animate={{ opacity: 1, y: 0, height: "auto" }}
-            exit={{ opacity: 0, y: -8, height: 0 }}
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
             className="overflow-hidden"
           >
-            <div className="tinted tone-amber mt-3 flex items-start gap-2.5 rounded-xl px-3.5 py-2.5 text-xs">
+            <div className="tinted tone-amber mx-4 mb-4 mt-1 flex items-start gap-2.5 rounded-lg px-3.5 py-3 text-[13px] sm:mx-5">
               <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber" aria-hidden="true" />
-              <p className="leading-relaxed">
-                <span className="tone-text font-mono-code font-bold uppercase">
-                  Closed-Loop Self-Correction Triggered:
-                </span>{" "}
-                <span className="text-fg">{rejectionBanner}</span>
+              <p className="leading-relaxed text-fg">
+                <span className="tone-text font-medium">Self-correction triggered.</span> {rejectionBanner}
               </p>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Expandable Live SSE Tool Trace Log */}
-      <div className="mt-3.5 overflow-hidden rounded-xl border border-line bg-sunken">
+      {/* Tool trace */}
+      <div className="border-t border-line bg-sunken">
         <button
           type="button"
           onClick={() => setTraceExpanded((v) => !v)}
           aria-expanded={traceExpanded}
           aria-controls="trace-log"
-          className="flex min-h-10 w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-fg-muted transition-colors hover:bg-fg/[0.04] hover:text-fg"
+          className="flex min-h-10 w-full items-center justify-between gap-3 px-4 py-2 text-left transition-colors hover:bg-fg/[0.03] sm:px-5"
         >
-          <span className="inline-flex items-center gap-2 font-mono-code text-xs font-semibold">
-            <Terminal className="h-3.5 w-3.5 shrink-0 text-violet" aria-hidden="true" />
-            SSE Execution &amp; Tool Trace ({traceLogs.length} events)
+          <span className="inline-flex items-center gap-2 text-xs text-fg-muted">
+            <span className="font-medium text-fg">Tool trace</span>
+            <span className="font-mono-code text-fg-subtle">{traceLogs.length} events</span>
           </span>
           <ChevronDown
             aria-hidden="true"
@@ -306,48 +302,38 @@ export function AgentPipelineDAG({
             role="region"
             aria-label="Execution trace"
             tabIndex={0}
-            className="max-h-[230px] space-y-1.5 overflow-y-auto border-t border-line p-3 font-mono-code text-xs"
+            className="max-h-[248px] overflow-y-auto border-t border-line py-1.5 text-[12.5px]"
           >
             {traceLogs.length === 0 ? (
-              <div className="flex items-center gap-2 py-2 text-fg-subtle">
-                <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet" aria-hidden="true" />
-                <span>
-                  {live
-                    ? "Waiting for the first agent event..."
-                    : "Click \"Run Autonomous Audit & Proof\" to stream real-time agent events, PGlite tool calls, and gate verdicts."}
-                </span>
-              </div>
+              <p className="px-4 py-3 text-fg-subtle sm:px-5">
+                {live
+                  ? "Waiting for the first agent event…"
+                  : "Run the audit to stream agent events, sandbox tool calls and gate verdicts here."}
+              </p>
             ) : (
               traceLogs.map((entry) => (
                 <div
                   key={entry.id}
-                  className={cn("rounded-lg px-2.5 py-1.5", TRACE_SURFACE[entry.status])}
+                  className={cn("border-l-2 px-4 py-1.5 sm:px-5", TRACE_RULE[entry.status])}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[11px] text-fg-subtle">[{entry.timestamp}]</span>
-                      <span className="font-bold text-violet">{entry.agent}</span>
-                      {entry.tool && (
-                        <span className="rounded bg-brand/15 px-1.5 py-0.5 text-[11px] text-violet">
-                          {entry.tool}
-                        </span>
-                      )}
-                      {entry.status === "rejected" && (
-                        <>
-                          <XCircle className="h-3 w-3 text-bad" aria-hidden="true" />
-                          <span className="sr-only">Rejected</span>
-                        </>
-                      )}
-                    </div>
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                      <TraceGlyph status={entry.status} />
+                    </span>
+                    <span className="shrink-0 font-mono-code text-[11px] text-fg-subtle">{entry.timestamp}</span>
+                    <span className="min-w-0 truncate font-mono-code text-[11.5px] text-fg-muted">
+                      {entry.agent}
+                      {entry.tool && <span className="text-fg-subtle"> · {entry.tool}</span>}
+                    </span>
                     {entry.durationMs !== undefined && (
-                      <span className="text-[11px] text-fg-subtle">{entry.durationMs}ms</span>
+                      <span className="ml-auto shrink-0 font-mono-code text-[11px] text-fg-subtle">
+                        {entry.durationMs} ms
+                      </span>
                     )}
                   </div>
-                  <p className="mt-1 leading-relaxed text-fg">{entry.message}</p>
+                  <p className="mt-0.5 pl-6 leading-relaxed text-fg">{entry.message}</p>
                   {entry.detail && (
-                    <p className="mt-0.5 text-[11px] leading-relaxed text-fg-muted">
-                      {entry.detail}
-                    </p>
+                    <p className="mt-0.5 pl-6 text-xs leading-relaxed text-fg-muted">{entry.detail}</p>
                   )}
                 </div>
               ))
