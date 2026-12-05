@@ -10,8 +10,23 @@ function num(value: string | undefined, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
+/**
+ * An API key or token from the environment, trimmed (a pasted value often carries a trailing
+ * space or newline). A value too short to be a credential (a variable created blank, or with a
+ * placeholder, in the host's settings) counts as not set, so nothing is ever called with it.
+ */
+function secret(value: string | undefined): string | undefined {
+  const v = value?.trim() ?? "";
+  return v.length >= 20 ? v : undefined;
+}
+
 /** Vercel sets VERCEL=1 in its functions; a function there ends after maxDuration (300 s on Hobby). */
 const onVercel = !!process.env.VERCEL;
+
+/** "off", "false", "0", "disabled" and "none" all switch the LLMs off; anything else is "auto". */
+function llmMode(value: string | undefined): "auto" | "off" {
+  return ["off", "false", "0", "disabled", "none", "no"].includes((value ?? "").trim().toLowerCase()) ? "off" : "auto";
+}
 
 /**
  * Runtime configuration. Everything is overridable through environment variables so the
@@ -76,19 +91,36 @@ export const config = {
 
   llm: {
     /** "auto" uses LLMs when a key is available; "off" forces the deterministic engine. */
-    mode: (process.env.SP_LLM_MODE ?? "auto") as "auto" | "off",
-    googleApiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY ?? process.env.GEMINI_API_KEY,
-    openaiApiKey: process.env.OPENAI_API_KEY,
+    mode: llmMode(process.env.SP_LLM_MODE),
+    googleApiKey: secret(process.env.GOOGLE_GENERATIVE_AI_API_KEY) ?? secret(process.env.GEMINI_API_KEY),
+    openaiApiKey: secret(process.env.OPENAI_API_KEY),
+    deepseekApiKey: secret(process.env.DEEPSEEK_API_KEY),
+    /** One fast and one reasoning model per provider. */
     models: {
-      fastPrimary: process.env.SP_MODEL_FAST_PRIMARY ?? "gemini-4-hydrogen",
-      reasoningPrimary: process.env.SP_MODEL_REASONING_PRIMARY ?? "gemini-4-neon",
-      fastFallback: process.env.SP_MODEL_FAST_FALLBACK ?? "gpt-6-luna",
-      reasoningFallback: process.env.SP_MODEL_REASONING_FALLBACK ?? "gpt-6.1-sol",
+      google: {
+        fast: process.env.SP_MODEL_FAST_PRIMARY ?? "gemini-4-hydrogen",
+        reasoning: process.env.SP_MODEL_REASONING_PRIMARY ?? "gemini-4-neon",
+      },
+      openai: {
+        fast: process.env.SP_MODEL_FAST_FALLBACK ?? "gpt-6-luna",
+        reasoning: process.env.SP_MODEL_REASONING_FALLBACK ?? "gpt-6.1-sol",
+      },
+      deepseek: {
+        fast: process.env.SP_MODEL_FAST_DEEPSEEK ?? "deepseek-v4-flash",
+        reasoning: process.env.SP_MODEL_REASONING_DEEPSEEK ?? "deepseek-v4-pro",
+      },
     },
-    timeoutMs: int(process.env.SP_LLM_TIMEOUT_MS, 45_000, 1000),
+    /**
+     * Which provider answers first for each agent, e.g. "profiler=google,seeder=deepseek".
+     * Unlisted agents keep the default in src/server/llm/providers.ts; the other configured
+     * providers back the lead up in ring order.
+     */
+    routing: process.env.SP_LLM_ROUTING ?? "",
+    /** Total budget of one model call, its retry included. A provider that times out is skipped for the rest of that audit. */
+    timeoutMs: int(process.env.SP_LLM_TIMEOUT_MS, 30_000, 1000),
   },
 
-  githubToken: process.env.GITHUB_TOKEN,
+  githubToken: secret(process.env.GITHUB_TOKEN),
   /** PR imports per IP per hour (each costs 2–5 GitHub REST calls; unauthenticated GitHub allows 60/h per server). */
   prImportRateLimitPerHour: int(process.env.SP_PR_IMPORT_RATE_LIMIT_PER_HOUR, 30, 1),
 

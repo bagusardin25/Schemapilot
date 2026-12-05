@@ -32,7 +32,12 @@ const SynthesisSchema = z.object({
 });
 
 const PLACEHOLDER = /\{\{\s*([A-Z_]+)\s*\}\}/g;
-const ALLOWED_TOKENS = /\b(?:Gate|Phase|Iteration|Q|W)\s?\d{1,2}\b|SHA-256/gi;
+/**
+ * Digits that are names, not measurements: gate / phase / query labels, SHA-256, SQL type
+ * modifiers such as NUMERIC(18,2) or VARCHAR(60), and PostgreSQL version names.
+ */
+const ALLOWED_TOKENS =
+  /\b(?:Gate|Phase|Iteration|Step|Q|W)\s?\d{1,2}\b|SHA-256|\b(?:NUMERIC|DECIMAL|VARCHAR|CHAR|CHARACTER VARYING|TIMESTAMP|TIMESTAMPTZ|TIME|BIT|INT|FLOAT)\s?\(\s?\d{1,4}(?:\s?,\s?\d{1,3})?\s?\)|\b(?:INT|FLOAT)[248]\b|\b(?:PostgreSQL|Postgres|PG)\s?\d{1,2}\b/gi;
 
 /** Fills placeholders, or explains why the text is not acceptable. */
 export function fillPlaceholders(text: string, values: Record<string, string>): string | { error: string } {
@@ -49,6 +54,7 @@ export async function runSynthesizer(ctx: LlmContext, facts: SynthesisFacts): Pr
   return agentCall(
     ctx,
     {
+      role: "synthesizer",
       tier: "fast",
       schema: SynthesisSchema,
       name: "ProofSummary",

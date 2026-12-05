@@ -70,11 +70,11 @@ export async function executeAudit(
   run: AuditRun,
   req: AuditRequest,
   byokKey: string | null,
-  /** Injection seam for tests (mock models); production builds the context from config + BYOK. */
-  opts: { llm?: LlmContext } = {}
+  /** `llm` is the injection seam for tests (mock models); production builds the context from config + BYOK. */
+  opts: { llm?: LlmContext; byokProvider?: string | null } = {}
 ): Promise<void> {
   const signal = run.abort.signal;
-  const llm = opts.llm ? { ...opts.llm, signal } : createLlmContext({ byokKey, signal });
+  const llm = opts.llm ? { ...opts.llm, signal } : createLlmContext({ byokKey, byokProvider: opts.byokProvider, signal });
   const startedAt = performance.now();
   const timer = setTimeout(() => run.abort.abort(new AuditCancelled(`the audit exceeded ${Math.round(config.auditTimeoutMs / 1000)} s`)), config.auditTimeoutMs);
   const checkpoint = () => {
@@ -96,7 +96,12 @@ export async function executeAudit(
       stats.llmAnswers++;
     } else stats.deterministicAnswers++;
     if (r.fallback) stats.fallback = true;
-    const note = r.note ? `${r.author === "llm" ? "Primary model failed, fallback answered" : "Deterministic fallback"}: ${r.note}` : "";
+    const note = [
+      r.note ? `${r.author === "llm" ? "Lead model did not answer, a backup model did" : "Deterministic fallback"}: ${r.note}` : "",
+      r.leadSkipped ? `Lead model skipped, it is known to be unavailable: ${r.leadSkipped}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
     run.emit({
       type: "agent_thought",
       agent: AGENT_LABELS[agentId],

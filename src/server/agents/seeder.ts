@@ -106,10 +106,13 @@ function describeHints(h: SeedHints): string {
     .join("\n");
 }
 
-async function askForHints(ctx: LlmContext, lab: AuditLab, targetRows: number, previousError?: string): Promise<AgentRun<SeedHints | null>> {
+/** `retry` > 0 hands the repair to the next provider in the ring instead of the one whose hints failed. */
+async function askForHints(ctx: LlmContext, lab: AuditLab, targetRows: number, previousError?: string, retry = 0): Promise<AgentRun<SeedHints | null>> {
   return agentCall<typeof HintSchema, SeedHints | null>(
     ctx,
     {
+      role: "seeder",
+      rotation: retry,
       tier: "fast",
       schema: HintSchema,
       name: "SeedHints",
@@ -167,7 +170,7 @@ export async function runSeeder(ctx: LlmContext, lab: AuditLab, targetRows: numb
       hooks.tool({ tool: "pglite_exec", durationMs: performance.now() - t0, ok: false, summary: `Seeding attempt ${attempts} failed: ${oneLine(error, 160)}` });
       await lab.resetData();
       if (attempts <= 2 && ctx.enabled) {
-        const retry = await askForHints(ctx, lab, targetRows, error);
+        const retry = await askForHints(ctx, lab, targetRows, error, attempts);
         runs.push(retry);
         hints = retry.value;
         hooks.thought(

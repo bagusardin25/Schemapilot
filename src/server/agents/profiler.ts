@@ -125,6 +125,7 @@ export async function runProfiler(ctx: LlmContext, lab: AuditLab): Promise<Agent
   return agentCall(
     ctx,
     {
+      role: "profiler",
       tier: "fast",
       schema: ProfileSchema,
       name: "SchemaProfile",

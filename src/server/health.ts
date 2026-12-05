@@ -1,5 +1,5 @@
 import { config } from "./config";
-import { redact } from "./llm/providers";
+import { configuredProviders, coolingDown, parseRouting, PROVIDER_RING, redact, type ProviderName } from "./llm/providers";
 import { registry } from "./orchestrator/registry";
 import { Sandbox, sandboxStats } from "./sandbox/client";
 import { splitStatements } from "./sql/parser";
@@ -74,6 +74,8 @@ export async function healthSnapshot(opts: { deep?: boolean } = {}) {
   const [pglite, parser] = await Promise.all([probePglite(opts.deep), probeParser()]);
   const { queue } = registry();
   const llm = config.llm;
+  const configured = configuredProviders();
+  const routing = parseRouting(llm.routing);
   const store = reportStore();
   const ok = pglite.status !== "error" && parser.status === "ok";
   return {
@@ -86,13 +88,26 @@ export async function healthSnapshot(opts: { deep?: boolean } = {}) {
     parser,
     llm: {
       mode: llm.mode,
-      active: llm.mode !== "off" && !!(llm.googleApiKey || llm.openaiApiKey),
-      providers: {
-        google: { configured: !!llm.googleApiKey, fast: llm.models.fastPrimary, reasoning: llm.models.reasoningPrimary, role: "primary" },
-        openai: { configured: !!llm.openaiApiKey, fast: llm.models.fastFallback, reasoning: llm.models.reasoningFallback, role: "fallback" },
-      },
+      active: configured.length > 0,
+      providers: Object.fromEntries(
+        PROVIDER_RING.map((name) => [
+          name,
+          {
+            configured: configured.includes(name),
+            fast: llm.models[name].fast,
+            reasoning: llm.models[name].reasoning,
+            /** Agents this provider answers first for. */
+            leads: (Object.keys(routing) as (keyof typeof routing)[]).filter((role) => routing[role] === name),
+          },
+        ])
+      ) as Record<ProviderName, { configured: boolean; fast: string; reasoning: string; leads: string[] }>,
+      /** Lead provider per agent; the other configured providers back it up in ring order. */
+      routing,
+      ring: PROVIDER_RING,
       byok: llm.mode !== "off",
       deterministicFallback: true,
+      /** Providers or models the server's keys recently failed on hard; audits skip them until `retryInSec` is up. */
+      resting: coolingDown().map((c) => ({ ...c, why: redact(c.why) })),
     },
     store: { kind: store.kind },
     queue: { active: queue.active, queued: queue.queued, maxConcurrent: config.maxConcurrentAudits, maxQueued: config.maxQueuedAudits },

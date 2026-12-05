@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { AuditRequestSchema } from "@/lib/types";
 import { config } from "@/server/config";
 import { apiError, clientIp, rateLimitHeaders, readJson } from "@/server/http";
-import { detectByokProvider } from "@/server/llm/providers";
+import { configuredProviders, detectByokProvider } from "@/server/llm/providers";
 import { auditTitle, cancelAudit, executeAudit, matchPreset, type AuditRequest } from "@/server/orchestrator/pipeline";
 import { registry, sweepRuns } from "@/server/orchestrator/registry";
 import { AuditRun } from "@/server/orchestrator/run";
@@ -35,7 +35,8 @@ async function precheckSql(req: AuditRequest): Promise<Response | null> {
   for (const [field, parse] of checks) {
     try {
       const stmts = await parse();
-      if (!stmts.length) return apiError(400, "invalid_sql", `${FIELDS[field]} contains no SQL statements.`, { field });
+      // The workload is optional (lock-safety audit); the schema and the migration are not.
+      if (!stmts.length && field !== "workloadSql") return apiError(400, "invalid_sql", `${FIELDS[field]} contains no SQL statements.`, { field });
     } catch (e) {
       if (e instanceof SqlParseError) {
         return apiError(400, "invalid_sql", e.message, { field, line: e.line ?? null, column: e.column ?? null, snippet: e.snippet ?? null });
@@ -55,7 +56,7 @@ function wantsStream(req: Request): boolean {
 
 /**
  * POST /api/audits — validates the request, applies the per-IP limit (guest, or the looser BYOK
- * ceiling when `x-byok-key` carries a Gemini/OpenAI key) and queues the closed loop. Two forms:
+ * ceiling when `x-byok-key` carries a Gemini, OpenAI or DeepSeek key) and queues the closed loop. Two forms:
  *
  * - Stream (`Accept: text/event-stream` or `?stream=1`): the response itself is the SSE stream
  *   of the run, from an `event: accepted` frame to `audit_completed` (which carries the full
@@ -94,9 +95,15 @@ export async function POST(req: Request) {
   };
 
   const byokKey = req.headers.get("x-byok-key")?.trim() || null;
-  const byokProvider = byokKey ? detectByokProvider(byokKey) : null;
+  // OpenAI and DeepSeek keys both start with "sk-", so the client names the provider.
+  const byokHint = req.headers.get("x-byok-provider")?.trim() || null;
+  const byokProvider = byokKey ? detectByokProvider(byokKey, byokHint) : null;
   if (byokKey && !byokProvider) {
-    return apiError(400, "invalid_byok_key", "The x-byok-key header does not look like a Google Gemini (AIza…) or OpenAI (sk-…) API key.");
+    return apiError(
+      400,
+      "invalid_byok_key",
+      "The x-byok-key header does not look like a Google Gemini (AIza…), OpenAI (sk-…) or DeepSeek (sk-…) API key for the provider named in x-byok-provider."
+    );
   }
 
   const sqlProblem = await precheckSql(request);
@@ -111,7 +118,7 @@ export async function POST(req: Request) {
     const minutes = Math.ceil(decision.retryAfterSec / 60);
     const message = byokKey
       ? `Limit reached: ${max} audits per hour per IP, even with your own key. Try again in ${minutes} min.`
-      : `Guest limit reached: ${max} audits per hour per IP on the server's AI keys. Add your own Gemini or OpenAI key (sent per request, never stored) or try again in ${minutes} min.`;
+      : `Guest limit reached: ${max} audits per hour per IP on the server's AI keys. Add your own Gemini, OpenAI or DeepSeek key (sent per request, never stored) or try again in ${minutes} min.`;
     return apiError(
       429,
       "rate_limited",
@@ -139,9 +146,9 @@ export async function POST(req: Request) {
   const preset = matchPreset(request);
   const run = new AuditRun(id, auditTitle(request), preset?.id);
   runs.set(id, run);
-  queue.enqueue(run, () => executeAudit(run, request, byokKey));
+  queue.enqueue(run, () => executeAudit(run, request, byokKey, { byokProvider }));
 
-  const hasServerKey = !!(config.llm.googleApiKey || config.llm.openaiApiKey);
+  const hasServerKey = configuredProviders().length > 0;
   const llmSource = config.llm.mode === "off" ? "deterministic" : byokProvider ? "byok" : hasServerKey ? "server" : "deterministic";
   const accepted = {
     auditId: id,

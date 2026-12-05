@@ -134,6 +134,7 @@ async function customIndex(env: OptimizerEnv, spec: Decision["customIndexes"][nu
     name,
     table: t.qualified,
     columns: [...keys, ...include],
+    plainKeys: where ? undefined : keys,
     sql,
     rollback: `DROP INDEX CONCURRENTLY IF EXISTS ${quoteIdent(name)}`,
     origin: "agent",
@@ -224,26 +225,25 @@ async function applyDecision(
 
 /**
  * One OptimizerAgent turn: the model's decision is validated (unknown names dropped, custom
- * indexes and rewrites parsed) and assembled into a patch; any failure, or a decision that
- * repeats an earlier iteration, falls back to the deterministic engine's step.
+ * indexes and rewrites parsed) and assembled into a patch. A decision that cannot be assembled,
+ * or that repeats an earlier iteration, is handed to the next provider; when none of them
+ * produces a usable patch, the deterministic engine's step is used.
+ *
+ * Each iteration is led by a different provider (iteration 1 by the optimizer's lead, 2 by the
+ * next in the ring, …), so the model that retries after a gate rejection is not the one whose
+ * patch was just rejected.
  */
 export async function proposeWithAgent(ctx: LlmContext, inp: OptimizerInputs, env: OptimizerEnv, turn: OptimizerTurn): Promise<AgentRun<NextStep> & { notes: string[] }> {
   const fallback = (): NextStep => (turn.stopReason ? { stop: turn.stopReason } : turn.draft);
-  let decision: Decision | null = null;
-  const run = await agentCall<typeof DecisionSchema, Decision | null>(
+  type Applied = { proposal: PatchProposal; state: OptimizerState; notes: string[] };
+  const run = await agentCall<typeof DecisionSchema, Applied | null>(
     ctx,
     decisionSpec(inp, env, turn),
-    (out) => {
-      decision = out;
-      return out;
-    },
+    (out) => applyDecision(inp, env, turn, out),
     () => null
   );
-  if (run.author !== "llm" || !decision) return { ...run, value: fallback(), notes: [] };
-  const applied = await applyDecision(inp, env, turn, decision);
-  if (typeof applied === "string") {
-    return { ...run, author: "deterministic", value: fallback(), fallback: true, note: `${run.model} decision rejected: ${applied}`, notes: [] };
-  }
+  const applied = run.value;
+  if (run.author !== "llm" || !applied) return { ...run, value: fallback(), notes: [] };
   applied.proposal.model = run.model;
   applied.proposal.tokens = run.tokens;
   applied.proposal.latencyMs = run.latencyMs;
@@ -253,6 +253,8 @@ export async function proposeWithAgent(ctx: LlmContext, inp: OptimizerInputs, en
 function decisionSpec(inp: OptimizerInputs, env: OptimizerEnv, turn: OptimizerTurn) {
   const g = inp.gates;
   return {
+    role: "optimizer" as const,
+    rotation: turn.iteration - 1,
     tier: "reasoning" as const,
     schema: DecisionSchema,
     name: "PatchDecision",
