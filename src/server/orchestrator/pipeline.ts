@@ -23,6 +23,8 @@ export interface AuditRequest {
   migrationSql: string;
   workloadSql: string;
   prUrl?: string;
+  /** This audit's Gate 3 write budget (percent); the server's budget when absent. */
+  writeBudgetPct?: number;
 }
 
 class AuditCancelled extends Error {
@@ -121,6 +123,9 @@ export async function executeAudit(
   signal.addEventListener("abort", onAbort);
   run.status = "running";
   const preset = matchPreset(req);
+  // One set of thresholds for the whole audit: the optimizer plans against the same write
+  // budget Gate 3 enforces and the report quotes.
+  const gates = { ...config.gates, ...(req.writeBudgetPct ? { writeBudgetPct: req.writeBudgetPct } : {}) };
   try {
     run.emit({
       type: "audit_started",
@@ -135,7 +140,7 @@ export async function executeAudit(
     stage("profiling");
     setStatus("profiler", "running");
     lab = await AuditLab.open(
-      { schemaSql: req.schemaSql, migrationSql: req.migrationSql, workloadSql: req.workloadSql, targetRows: preset?.rowsCount },
+      { schemaSql: req.schemaSql, migrationSql: req.migrationSql, workloadSql: req.workloadSql, targetRows: preset?.rowsCount, gates },
       { onTool: tool(AGENT_LABELS.profiler), checkpoint }
     );
     checkpoint();
@@ -218,7 +223,7 @@ export async function executeAudit(
       targetQueryId: lab.targetQueryId,
       baselineReads: lab.baselineReads,
       hotTables: lab.hotTables,
-      gates: config.gates,
+      gates,
     };
     const env: OptimizerEnv = {
       target: lab.target,
@@ -295,7 +300,7 @@ export async function executeAudit(
       lockAudit: audit.value as LockAudit,
       iterations,
       maxIterations: config.maxIterations,
-      writeBudgetPct: config.gates.writeBudgetPct,
+      writeBudgetPct: gates.writeBudgetPct,
       mode: "deterministic",
       modelsUsed: [],
       primaryModel: "deterministic-engine",

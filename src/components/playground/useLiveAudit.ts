@@ -27,6 +27,8 @@ export interface AuditInput {
   migrationSql: string;
   workloadSql: string;
   prUrl?: string;
+  /** Gate 3 write budget for this audit (percent); the server's default when absent. */
+  writeBudgetPct?: number;
 }
 
 export type SqlField = "schemaSql" | "migrationSql" | "workloadSql";

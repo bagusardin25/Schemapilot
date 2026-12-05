@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { WRITE_BUDGET_MAX_PCT, WRITE_BUDGET_MIN_PCT } from "./write-budget";
 
 export type AuditStage =
   | "idle"
@@ -211,6 +212,9 @@ export const AuditRequestSchema = z.object({
   // Optional: without a workload the audit covers lock safety, the migrated data and the rollback.
   workloadSql: z.string().max(50000, "Workload SQL exceeds 50 KB").default(""),
   prUrl: z.string().url().optional().or(z.literal("")),
+  // Optional: this audit's Gate 3 write budget, in percent of the per-row write cost. Without it
+  // the server's own budget applies.
+  writeBudgetPct: z.number().int().min(WRITE_BUDGET_MIN_PCT).max(WRITE_BUDGET_MAX_PCT).optional(),
 });
 
 export type AuditRequestInput = z.infer<typeof AuditRequestSchema>;
