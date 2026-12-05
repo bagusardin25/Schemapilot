@@ -1,18 +1,15 @@
 node_modules/
 .next/
 out/
-.env
-.env.local
-.env*.local
+*.tsbuildinfo
+.env*
+!.env.example
 *.db
 *.sqlite
 *.log
 .DS_Store
 
-
 # SchemaPilot report store (SQLite + WAL/SHM files)
 .data/
 
 .vercel
-.env*
-!.env.example
