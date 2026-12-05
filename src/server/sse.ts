@@ -33,6 +33,8 @@ interface RunStreamOptions {
   decorate?: (e: AuditStreamEvent) => AuditStreamEvent;
   /** Called once if the client disconnects before the terminal event was written. */
   onAbandon?: () => void;
+  /** Called once whenever the stream finishes or disconnects (for timer cleanup). */
+  onClose?: () => void;
 }
 
 /**
@@ -70,6 +72,7 @@ export function runEventStream(run: AuditRun, opts: RunStreamOptions): ReadableS
           // already closed by the consumer
         }
         if (abandoned && !terminal) opts.onAbandon?.();
+        opts.onClose?.();
       };
       cleanup = close;
 

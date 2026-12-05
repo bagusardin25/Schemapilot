@@ -25,7 +25,7 @@ export function HeroSection() {
         {/* Statement */}
         <div className="mx-auto max-w-3xl text-center">
           <Link
-            href="/playground"
+            href="/playground?import=1"
             style={stagger(0)}
             className="rise-in group inline-flex max-w-full items-center gap-2.5 rounded-full border border-line-strong bg-surface py-1 pl-1 pr-3 text-[13px] text-fg-muted shadow-raised transition-colors hover:text-fg"
           >

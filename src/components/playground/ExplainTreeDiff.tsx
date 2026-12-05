@@ -135,11 +135,13 @@ export function ExplainTreeDiff({
         </p>
       )}
 
-      {/* Execution plans, side by side */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <PlanPane title="Before · EXPLAIN (ANALYZE, BUFFERS)" tree={beforeTree} tone="tone-bad" />
-        <PlanPane title="After · patch applied" tree={afterTree} tone="tone-ok" />
-      </div>
+      {/* Execution plans, side by side (shown only when a READ query was benchmarked) */}
+      {reads.length > 0 && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <PlanPane title="Before · EXPLAIN (ANALYZE, BUFFERS)" tree={beforeTree} tone="tone-bad" />
+          <PlanPane title="After · patch applied" tree={afterTree} tone="tone-ok" />
+        </div>
+      )}
 
       {/* Read latency per workload query */}
       {reads.length > 0 && (

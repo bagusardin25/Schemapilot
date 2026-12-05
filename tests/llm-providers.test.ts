@@ -238,9 +238,30 @@ test("an sk- key needs the provider named to be taken as DeepSeek", () => {
 test("the synthesizer may name SQL types and versions but not invent measurements", () => {
   const values = { SPEEDUP: "16.2x" };
   assert.equal(
-    fillPlaceholders("Gate 3 measured {{SPEEDUP}} after amount became NUMERIC(18,2) on PostgreSQL 16.", values),
-    "Gate 3 measured 16.2x after amount became NUMERIC(18,2) on PostgreSQL 16."
+    fillPlaceholders("Gate 3 measured {{SPEEDUP}} after amount became NUMERIC(18,2) on PostgreSQL 16 with lock_timeout = '2s'.", values),
+    "Gate 3 measured 16.2x after amount became NUMERIC(18,2) on PostgreSQL 16 with lock_timeout = '2s'."
   );
   assert.deepEqual(fillPlaceholders("The read is 40 times faster.", values), { error: 'contains a number written by the model ("40")' });
   assert.deepEqual(fillPlaceholders("It took {{MINUTES}}.", values), { error: "unknown placeholder(s): MINUTES" });
+});
+
+test("a schema error mentioning lock_timeout does not trip a provider cooldown", async () => {
+  resetCooldowns();
+  const badSchema = new MockLanguageModelV4({
+    doGenerate: async () => {
+      throw Object.assign(new Error("Could not parse JSON containing SET lock_timeout = '2s'"), { name: "AI_NoObjectGeneratedError" });
+    },
+  });
+  const ctx = context({ google: badSchema, openai: answers({ answer: "backup ok" }) });
+  const res = await generateStructured(ctx, { ...request, role: "profiler" });
+  assert.equal(res.model, "openai-fast");
+  assert.equal(res.fallback, true);
+  assert.equal(ctx.down.size, 0, "schema validation errors must not mark the provider or model down");
+  assert.deepEqual(coolingDown(), []);
+});
+
+test("redact scrubs GitHub tokens in addition to LLM keys", () => {
+  const ghp = `ghp_${"x".repeat(36)}`;
+  const pat = `github_pat_${"y".repeat(32)}`;
+  assert.equal(redact(`auth failed: ${ghp} and ${pat}`), "auth failed: [redacted] and [redacted]");
 });

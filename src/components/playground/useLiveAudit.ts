@@ -157,7 +157,9 @@ function applyEvent(state: LiveAuditState, e: AuditStreamEvent): LiveAuditState 
       s.stage = e.stage;
       if (e.stage === "optimizing") {
         s.iteration = state.iteration + 1;
-        s.gates = IDLE_GATES;
+        // On retries keep the previous iteration's red Rejected gate(s) visible while the
+        // optimizer works; verifying switches them to Checking when the new patch is tested.
+        if (state.iteration === 0) s.gates = IDLE_GATES;
       }
       if (e.stage === "verifying") s.gates = RUNNING_GATES;
       break;
@@ -167,7 +169,6 @@ function applyEvent(state: LiveAuditState, e: AuditStreamEvent): LiveAuditState 
     case "gate_verdict":
       s.iteration = e.iteration;
       s.gates = { ...s.gates, [e.gate]: e.passed ? "passed" : "rejected" };
-      if (e.passed && e.gate === "workload_benchmark" && Object.values(s.gates).every((g) => g === "passed")) s.rejectionBanner = null;
       break;
     case "retry_triggered":
       s.rejectionBanner = `Iteration ${e.iteration}/${state.maxIterations} rejected by ${e.failedGates.map((g) => GATE_SHORT[g]).join(" & ")} — ${firstSentence(e.feedbackToOptimizer)} Feeding the diagnostics back to OptimizerAgent…`;
@@ -181,7 +182,13 @@ function applyEvent(state: LiveAuditState, e: AuditStreamEvent): LiveAuditState 
     case "audit_completed":
       s.phase = "completed";
       s.stage = "completed";
-      s.rejectionBanner = null;
+      if (s.rejectionBanner) {
+        const suffix =
+          e.status === "verified"
+            ? `Resolved in iteration ${s.iteration}/${s.maxIterations}.`
+            : `Stopped after ${s.iteration}/${s.maxIterations} iterations (partial proof).`;
+        s.rejectionBanner = s.rejectionBanner.replace(/Feeding the diagnostics back to OptimizerAgent…$/, suffix);
+      }
       break;
     case "audit_error":
       s.phase = e.message.startsWith("Audit stopped") ? "cancelled" : "error";

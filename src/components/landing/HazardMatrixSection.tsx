@@ -179,7 +179,7 @@ const FAILURE_DOMAINS: FailureDomain[] = [
       sql: FLASH_PATCH,
     },
     proofSummary: `${FLASH.summary.locksEliminated} lock hazards → ${FLASH.remainingHazards ?? 0}${FLASH_ROLLBACK_RESTORED ? " · rollback replayed, baseline restored" : ""}`,
-    presetHref: "/playground?preset=flash-sale-lock",
+    presetHref: "/playground?preset=flash-sale-lock&autorun=1",
   },
   {
     id: "table-rewrite",
@@ -202,7 +202,7 @@ const FAILURE_DOMAINS: FailureDomain[] = [
       sql: LEDGER_PATCH,
     },
     proofSummary: `${LEDGER.summary.locksEliminated} lock hazards → ${LEDGER.remainingHazards ?? 0} · ${LEDGER_Q1.queryId} ${LEDGER_Q1.beforeMs} ms → ${LEDGER_Q1.afterMs} ms`,
-    presetHref: "/playground?preset=fintech-ledger-migration",
+    presetHref: "/playground?preset=fintech-ledger-migration&autorun=1",
   },
   {
     id: "semantic-drift",
@@ -230,7 +230,7 @@ AFTER:  ${SAAS_PROOF.afterRows} rows · sha256 = ${SAAS_PROOF.afterHash.slice(0,
     proofSummary:
       SAAS_GATE2?.reason ??
       `${SAAS_PROOF.queryId} hashed on ${SAAS.rowsSeeded.toLocaleString("en-US")} seeded rows, before and after the rewrite`,
-    presetHref: "/playground?preset=saas-analytics-bottleneck",
+    presetHref: "/playground?preset=saas-analytics-bottleneck&autorun=1",
   },
   {
     id: "write-amplification",
@@ -258,7 +258,7 @@ AFTER:  ${SAAS_PROOF.afterRows} rows · sha256 = ${SAAS_PROOF.afterHash.slice(0,
     proofSummary:
       SAAS_GATE3?.reason ??
       `${SAAS.summary.beforeReadMs} ms → ${SAAS.summary.afterReadMs} ms (${SAAS.summary.speedupMultiplier}×) in ${SAAS.iterations} iterations`,
-    presetHref: "/playground?preset=saas-analytics-bottleneck",
+    presetHref: "/playground?preset=saas-analytics-bottleneck&autorun=1",
   },
 ];
 

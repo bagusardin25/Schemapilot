@@ -112,6 +112,8 @@ function HeadlineTiles({ report, remainingHazards }: { report: AuditReport; rema
   const read = readHeadline(report);
   const buffers = bufferHeadline(report);
   const write = writeHeadline(report);
+  const lockSafe = gatePassed(report, "lock_safety");
+  const foundLocks = remainingHazards !== undefined ? report.summary.locksEliminated + remainingHazards : report.summary.locksEliminated;
   return (
     <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
       <StatTile tone={read.measured ? "ok" : "neutral"} label={read.label} value={read.value} note={read.note} />
@@ -124,14 +126,25 @@ function HeadlineTiles({ report, remainingHazards }: { report: AuditReport; rema
         noteOk={write.ok}
       />
       <StatTile
-        tone="neutral"
+        tone={lockSafe && remainingHazards === 0 ? "neutral" : "bad"}
         label="Blocking locks"
-        value={`${report.summary.locksEliminated} → ${remainingHazards ?? "?"}`}
-        note={remainingHazards === 0 ? "Zero-downtime safe" : "Blocking hazards remain"}
-        noteOk={remainingHazards === 0}
+        value={`${foundLocks} → ${remainingHazards ?? "?"}`}
+        note={lockSafe ? "Zero-downtime safe" : remainingHazards === 0 ? "Gate 1 rejected" : "Blocking hazards remain"}
+        noteOk={lockSafe && remainingHazards === 0}
       />
     </dl>
   );
+}
+
+/** Concise self-correction summary for a recorded run that rejected an earlier iteration. */
+function recordedRetryBanner(report: AuditReport): string | null {
+  const rejected = report.iterationHistory?.find((h) => !h.passed);
+  if (!rejected) return null;
+  const failedGate = rejected.gates.find((g) => !g.passed);
+  const reason = failedGate?.reason ? ` — ${failedGate.reason}.` : ".";
+  const final = report.iterationHistory?.[report.iterationHistory.length - 1];
+  const outcome = final?.passed ? ` Resolved in iteration ${final.iteration}/${report.maxIterations}.` : "";
+  return `Iteration ${rejected.iteration}/${report.maxIterations} rejected${reason}${outcome}`;
 }
 
 interface PrImportSummary {
@@ -234,6 +247,8 @@ export function PlaygroundConsole() {
     autorunRef.current = true;
     const reportId = searchParams.get("report");
     const autorun = searchParams.get("autorun") === "1";
+    const openImport = searchParams.get("import") === "1";
+    if (openImport) setPrModalOpen(true);
     if (reportId) {
       void (async () => {
         const res = await fetch(`/api/audits/${encodeURIComponent(reportId)}`, { cache: "no-store" }).catch(() => null);
@@ -407,7 +422,7 @@ export function PlaygroundConsole() {
           activeModel: recorded.primaryModel,
           elapsedMs: recorded.totalDurationMs,
           totalTokens: recorded.totalTokens,
-          rejectionBanner: null,
+          rejectionBanner: recordedRetryBanner(recorded),
           traceLogs: recorded.traceLogs,
         }
       : {
@@ -427,7 +442,7 @@ export function PlaygroundConsole() {
   const problem = audit.problem;
   const remainingHazards = activeReport?.remainingHazards ?? (activeReport?.status === "partial" ? undefined : 0);
   const readProofs = activeReport?.queryProofs.filter((q) => q.type !== "WRITE") ?? [];
-  const allReadsMatched = readProofs.every((q) => q.matched);
+  const allReadsMatched = readProofs.every((q) => q.matched && q.beforeHash !== "error");
   // Gate 2 also compares table fingerprints and WRITE receipts, so its banner follows the gate's
   // own verdict; matching READ hashes alone do not make it pass.
   const gate2 = activeReport?.gates?.find((g) => g.gate === "semantic_equivalence");
@@ -1049,7 +1064,7 @@ export function PlaygroundConsole() {
                 <p className="mt-4 flex items-start gap-2 border-t border-line pt-3 text-xs leading-relaxed text-fg-subtle">
                   <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>
-                    Press <strong className="text-fg-muted">Run</strong> to execute the whole closed loop live in a fresh
+                    Press <strong className="text-fg-muted">Run audit</strong> to execute the whole closed loop live in a fresh
                     PGlite sandbox — every number on this panel is then measured again from scratch.
                   </span>
                 </p>

@@ -37,7 +37,7 @@ const PLACEHOLDER = /\{\{\s*([A-Z_]+)\s*\}\}/g;
  * modifiers such as NUMERIC(18,2) or VARCHAR(60), and PostgreSQL version names.
  */
 const ALLOWED_TOKENS =
-  /\b(?:Gate|Phase|Iteration|Step|Q|W)\s?\d{1,2}\b|SHA-256|\b(?:NUMERIC|DECIMAL|VARCHAR|CHAR|CHARACTER VARYING|TIMESTAMP|TIMESTAMPTZ|TIME|BIT|INT|FLOAT)\s?\(\s?\d{1,4}(?:\s?,\s?\d{1,3})?\s?\)|\b(?:INT|FLOAT)[248]\b|\b(?:PostgreSQL|Postgres|PG)\s?\d{1,2}\b/gi;
+  /\b(?:Gate|Phase|Iteration|Step|Q|W)\s?\d{1,2}\b|SHA-256|\block_timeout\s*(?:=\s*['"]?\d{1,3}\s*(?:ms|s)['"]?|\(\s*\d{1,3}\s*(?:ms|s)\s*\))|\b(?:NUMERIC|DECIMAL|VARCHAR|CHAR|CHARACTER VARYING|TIMESTAMP|TIMESTAMPTZ|TIME|BIT|INT|FLOAT)\s?\(\s?\d{1,4}(?:\s?,\s?\d{1,3})?\s?\)|\b(?:INT|FLOAT)[248]\b|\b(?:PostgreSQL|Postgres|PG)\s?\d{1,2}\b/gi;
 
 /** Fills placeholders, or explains why the text is not acceptable. */
 export function fillPlaceholders(text: string, values: Record<string, string>): string | { error: string } {

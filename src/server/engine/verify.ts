@@ -273,25 +273,25 @@ export async function verifyProposal(ref: VerifyReference, proposal: PatchPropos
   if (!d.lock.parseError) {
     checkpoint();
     const sb = await Sandbox.create({ dataDir: ref.snapshot });
+    const onAbort = () => sb.close();
+    hooks.signal?.addEventListener("abort", onAbort, { once: true });
     try {
-      // Write cost bracket, A: the same sandbox, immediately before the patch (extra warm-up:
-      // the first block in a fresh worker runs cold).
-      const wStart = performance.now();
-      const writeBefore = new Map<string, WriteMeasurement>();
-      for (const q of writesQ) writeBefore.set(q.id, await measureWrite(sb, q, { warm: 6 }));
-      let writeBenchMs = performance.now() - wStart;
-      checkpoint();
-
-      // Read bracket, A: the same READs on this sandbox, immediately before the patch. The lab
-      // measured its baseline earlier and in another worker; if the host got faster or slower
-      // since, a before/after pair taken minutes apart would turn that drift into a speedup or
-      // a regression. Queries too slow to repeat every iteration keep the lab's baseline.
+      // Read bracket, A: run on the freshly restored snapshot BEFORE writes, so no READ ever
+      // executes over rolled-back dead tuples. Queries too slow to repeat keep the lab's baseline.
       for (const q of reads) {
         const lab = ref.baselineReads.get(q.id);
         if (!lab?.ok || lab.medianMs > READ_BRACKET_MAX_MS) continue;
         const again = await measureRead(sb, q.id, q.sql, 3);
         if (again.ok) beforeReads.set(q.id, again);
       }
+      checkpoint();
+
+      // Write cost bracket, A: the same sandbox, immediately before the patch (extra warm-up:
+      // the first block in a fresh worker runs cold).
+      const wStart = performance.now();
+      const writeBefore = new Map<string, WriteMeasurement>();
+      for (const q of writesQ) writeBefore.set(q.id, await measureWrite(sb, q, { warm: 6 }));
+      let writeBenchMs = performance.now() - wStart;
       checkpoint();
 
       // Live expand → contract.
@@ -705,6 +705,7 @@ export async function verifyProposal(ref: VerifyReference, proposal: PatchPropos
         throw e;
       }
     } finally {
+      hooks.signal?.removeEventListener("abort", onAbort);
       sb.close();
     }
   }
@@ -793,9 +794,11 @@ export async function verifyProposal(ref: VerifyReference, proposal: PatchPropos
         ? "No workload supplied, so there is nothing to benchmark: this audit covers lock safety, the migrated data and the rollback"
         : !reads.length
           ? `No READ query to speed up · write ${bm.writeOverheadPct !== null && bm.writeOverheadPct >= 0 ? "+" : ""}${bm.writeOverheadPct ?? 0}% (budget ${g.writeBudgetPct}%)`
-          : bm.alreadyOptimal
-        ? `Target already under ${g.fastQueryMs} ms, no regression · write ${bm.writeOverheadPct !== null && bm.writeOverheadPct >= 0 ? "+" : ""}${bm.writeOverheadPct ?? 0}% (budget ${g.writeBudgetPct}%)`
-        : `${bm.targetQueryId} ${round(bm.beforeMs ?? 0)} → ${round(bm.afterMs ?? 0)} ms (${bm.speedup}x) · buffers −${Math.max(0, bm.bufferReductionPct ?? 0)}% · write ${bm.writeOverheadPct !== null && bm.writeOverheadPct >= 0 ? "+" : ""}${bm.writeOverheadPct ?? 0}% (budget ${g.writeBudgetPct}%)`,
+          : !bm.targetQueryId
+            ? `No baseline READ to benchmark (queries depend on the migrated schema) · write ${bm.writeOverheadPct !== null && bm.writeOverheadPct >= 0 ? "+" : ""}${bm.writeOverheadPct ?? 0}% (budget ${g.writeBudgetPct}%)`
+            : bm.alreadyOptimal
+              ? `Target already under ${g.fastQueryMs} ms, no regression · write ${bm.writeOverheadPct !== null && bm.writeOverheadPct >= 0 ? "+" : ""}${bm.writeOverheadPct ?? 0}% (budget ${g.writeBudgetPct}%)`
+              : `${bm.targetQueryId} ${round(bm.beforeMs ?? 0)} → ${round(bm.afterMs ?? 0)} ms (${bm.speedup}x) · buffers ${(bm.bufferReductionPct ?? 0) >= 0 ? "−" : "+"}${Math.abs(bm.bufferReductionPct ?? 0)}% · write ${bm.writeOverheadPct !== null && bm.writeOverheadPct >= 0 ? "+" : ""}${bm.writeOverheadPct ?? 0}% (budget ${g.writeBudgetPct}%)`,
     metrics: {
       targetQueryId: bm.targetQueryId,
       beforeMs: bm.beforeMs,

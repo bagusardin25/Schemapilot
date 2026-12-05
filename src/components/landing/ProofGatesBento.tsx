@@ -71,7 +71,7 @@ const PROOF_GATES: GateModalItem[] = [
       "Replays the generated rollback script live to guarantee lossless state recovery before approval.",
     ],
     codeSnippet: FLASH_EXPAND,
-    ctaHref: "/playground?preset=flash-sale-lock",
+    ctaHref: "/playground?preset=flash-sale-lock&autorun=1",
   },
   {
     id: "gate-2",
@@ -89,7 +89,7 @@ const PROOF_GATES: GateModalItem[] = [
     codeSnippet: `BEFORE: ${SAAS_Q1.beforeRows} rows · sha256 = ${SAAS_Q1.beforeHash.slice(0, 32)}
 AFTER:  ${SAAS_Q1.afterRows} rows · sha256 = ${SAAS_Q1.afterHash.slice(0, 32)}
 VERDICT: ${SAAS_Q1.matched ? "EXACT_MATCH" : "MISMATCH"}`,
-    ctaHref: "/playground?preset=saas-analytics-bottleneck",
+    ctaHref: "/playground?preset=saas-analytics-bottleneck&autorun=1",
   },
   {
     id: "gate-3",
@@ -106,7 +106,7 @@ VERDICT: ${SAAS_Q1.matched ? "EXACT_MATCH" : "MISMATCH"}`,
     ],
     codeSnippet: `${pad(`${LEDGER_READ.queryId} READ:`, 10)}${LEDGER_READ.beforeMs}ms (${LEDGER_READ.beforeBuffers} buffers) -> ${LEDGER_READ.afterMs}ms (${LEDGER_READ.afterBuffers} buffers)  [${LEDGER.summary.speedupMultiplier}x FASTER]
 ${pad("WRITES:", 10)}${LEDGER.summary.writeOverheadPct >= 0 ? "+" : ""}${LEDGER.summary.writeOverheadPct}% per-row cost (budget +${LEDGER_BUDGET}%)  [${LEDGER.summary.writeOverheadPct <= LEDGER_BUDGET ? "PASS" : "REJECTED"}]`,
-    ctaHref: "/playground?preset=fintech-ledger-migration",
+    ctaHref: "/playground?preset=fintech-ledger-migration&autorun=1",
   },
 ];
 

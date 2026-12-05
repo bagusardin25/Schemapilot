@@ -16,6 +16,8 @@ export interface EngineHooks {
   onTool?: (e: ToolEvent) => void;
   /** Throws when the audit was cancelled; checked between expensive steps. */
   checkpoint?: () => void;
+  /** Terminates any active verification sandbox immediately when the audit is cancelled. */
+  signal?: AbortSignal;
 }
 
 export interface ProposedIndex {

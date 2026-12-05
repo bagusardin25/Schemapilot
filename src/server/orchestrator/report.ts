@@ -96,14 +96,16 @@ export function synthesisFacts(ctx: ReportContext): SynthesisFacts {
   /** Nothing to benchmark: no workload at all, or one with writes only. */
   const noWorkload = ctx.lab.workload.length === 0;
   const noReads = !ctx.lab.workload.some((q) => q.type === "READ");
-  const alreadyFast = !noReads && Boolean(r?.diagnostics.benchmark.alreadyOptimal);
+  const noBaselineRead = !noReads && !(r?.targetQueryId ?? ctx.lab.targetQueryId);
+  const readUnmeasured = noReads || noBaselineRead;
+  const alreadyFast = !readUnmeasured && Boolean(r?.diagnostics.benchmark.alreadyOptimal);
   const values: Record<string, string> = {
-    TARGET_QUERY: noReads ? "no READ query" : target,
-    BEFORE_MS: noReads ? "not measured" : ms(s?.beforeReadMs ?? 0),
-    AFTER_MS: noReads ? "not measured" : ms(s?.afterReadMs ?? 0),
-    SPEEDUP: noReads ? "not measured" : `${s?.speedupMultiplier ?? 0}x`,
-    BUFFER_REDUCTION: `${Math.max(0, s?.bufferReductionPct ?? 0)}%`,
-    WRITE_OVERHEAD: signed(s?.writeOverheadPct ?? 0),
+    TARGET_QUERY: noReads ? "no READ query" : noBaselineRead ? "post-migration READ" : target,
+    BEFORE_MS: readUnmeasured ? "not measured" : ms(s?.beforeReadMs ?? 0),
+    AFTER_MS: readUnmeasured ? "not measured" : ms(s?.afterReadMs ?? 0),
+    SPEEDUP: readUnmeasured ? "not measured" : `${s?.speedupMultiplier ?? 0}x`,
+    BUFFER_REDUCTION: readUnmeasured ? "not measured" : `${Math.max(0, s?.bufferReductionPct ?? 0)}%`,
+    WRITE_OVERHEAD: noWorkload ? "not measured" : signed(s?.writeOverheadPct ?? 0),
     WRITE_BUDGET: `${ctx.writeBudgetPct}%`,
     ROWS: num(rows),
     ITERATIONS: String(chosen?.proposal.iteration ?? ctx.iterations.length),
@@ -125,9 +127,11 @@ export function synthesisFacts(ctx: ReportContext): SynthesisFacts {
       ? "No workload was supplied: nothing was benchmarked, so do not cite a speedup or a latency. The audit covers lock safety, the migrated data and the rollback."
       : noReads
         ? "The workload has no READ query: no read speedup was measured, only the write cost."
-        : alreadyFast
-          ? `The target ${target} already ran in ${ms(s?.beforeReadMs ?? 0)} before the migration, so no index was added and no speedup is claimed.`
-          : "",
+        : noBaselineRead
+          ? "Every READ query depends on the migrated schema, so no before/after read speedup was measured."
+          : alreadyFast
+            ? `The target ${target} already ran in ${ms(s?.beforeReadMs ?? 0)} before the migration, so no index was added and no speedup is claimed.`
+            : "",
     chosen?.proposal.optimizedQueries.length ? `Query rewrites: ${chosen.proposal.optimizedQueries.map((q) => `${q.queryId} (${q.note ?? "rewritten"})`).join("; ")}` : "",
     chosen?.proposal.droppedIndexes.length ? `Dropped indexes: ${chosen.proposal.droppedIndexes.map((d) => `${d.name}: ${d.reason}`).join("; ")}` : "",
   ]
@@ -169,9 +173,11 @@ export function synthesisFacts(ctx: ReportContext): SynthesisFacts {
       ? `${opening} ${passedIn} on ${values.ROWS} seeded rows: no blocking lock remains, the migrated data matches the migration as written, and the rollback was executed and restored the baseline. No workload was supplied, so nothing was benchmarked.`
       : noReads
         ? `${opening} ${passedIn} on ${values.ROWS} seeded rows: the workload's writes behave the same at ${values.WRITE_OVERHEAD} per-row cost (budget ${values.WRITE_BUDGET}), and the rollback was executed and restored the baseline. The workload has no READ query, so no speedup was measured.`
-        : alreadyFast
-          ? `${opening} ${passedIn}: on ${values.ROWS} seeded rows ${target} already ran in ${values.BEFORE_MS}, so no index was added. Per-row write cost is ${values.WRITE_OVERHEAD} (budget ${values.WRITE_BUDGET}), every result set is identical by SHA-256, and the rollback was tested.`
-          : `${opening} ${passedIn}: on ${values.ROWS} seeded rows ${target} went from ${values.BEFORE_MS} to ${values.AFTER_MS} (${values.SPEEDUP}, ${values.BUFFER_REDUCTION} fewer buffers) with ${values.WRITE_OVERHEAD} per-row write cost (budget ${values.WRITE_BUDGET}), every result set identical by SHA-256, and a tested rollback.`
+        : noBaselineRead
+          ? `${opening} ${passedIn} on ${values.ROWS} seeded rows: the workload's READ queries depend on the migrated schema (so no before/after read speedup was measured), every result set is identical by SHA-256, and the rollback was executed and restored the baseline.`
+          : alreadyFast
+            ? `${opening} ${passedIn}: on ${values.ROWS} seeded rows ${target} already ran in ${values.BEFORE_MS}, so no index was added. Per-row write cost is ${values.WRITE_OVERHEAD} (budget ${values.WRITE_BUDGET}), every result set is identical by SHA-256, and the rollback was tested.`
+            : `${opening} ${passedIn}: on ${values.ROWS} seeded rows ${target} went from ${values.BEFORE_MS} to ${values.AFTER_MS} (${values.SPEEDUP}, ${values.BUFFER_REDUCTION} fewer buffers) with ${values.WRITE_OVERHEAD} per-row write cost (budget ${values.WRITE_BUDGET}), every result set identical by SHA-256, and a tested rollback.`
     : `The migration as written takes ${found} blocking lock${found === 1 ? "" : "s"}${rules.length ? ` (${rules.join(", ")})` : ""}. After ${ctx.iterations.length} iteration${ctx.iterations.length === 1 ? "" : "s"} the best patch passed ${values.GATES_PASSED} of 3 gates (${r?.gates
         .filter((g) => !g.passed)
         .map((g) => `${GATE_NAMES[g.gate]}: ${g.reason ?? "rejected"}`)
@@ -212,7 +218,8 @@ function prReviewMarkdown(ctx: ReportContext, chosen: IterationRun | null, synth
     for (const w of r.diagnostics.benchmark.perWrite.slice(0, 3)) {
       lines.push(`| Write cost per row (\`${w.queryId}\`) | \`${us(w.beforePerRowMs)}\` | \`${us(w.afterPerRowMs)}\` | **${signed(w.pct)} (budget ${ctx.writeBudgetPct}%)** |`);
     }
-    if (proof) lines.push(`| Result set SHA-256 (\`${t}\`) | \`${proof.beforeHash.slice(0, 10)}…\` | \`${proof.afterHash.slice(0, 10)}…\` | **${readProofs.filter((p) => p.matched).length}/${readProofs.length} READ sets identical** |`);
+    const matchedReads = readProofs.filter((p) => p.matched && p.beforeHash !== "error").length;
+    if (proof) lines.push(`| Result set SHA-256 (\`${t}\`) | \`${proof.beforeHash.slice(0, 10)}…\` | \`${proof.afterHash.slice(0, 10)}…\` | **${matchedReads}/${readProofs.length} READ sets identical** |`);
     lines.push(`| Blocking lock hazards | \`${blockingOriginal(ctx.lockAudit)}\` | \`${r.remainingHazards}\` | **${r.remainingHazards === 0 ? "zero-downtime safe" : "hazards remain"}** |`, "");
 
     lines.push(`### Gates (iteration ${chosen!.proposal.iteration})`);
