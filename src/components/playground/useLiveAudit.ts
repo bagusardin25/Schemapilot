@@ -283,7 +283,7 @@ export function useLiveAudit() {
   );
 
   const start = useCallback(
-    async (input: AuditInput, byokKey?: string): Promise<string | null> => {
+    async (input: AuditInput, byokKey?: string, byokProvider?: string): Promise<string | null> => {
       stopStream();
       const generation = ++generationRef.current;
       const live = () => generation === generationRef.current;
@@ -299,7 +299,8 @@ export function useLiveAudit() {
           headers: {
             "content-type": "application/json",
             accept: "text/event-stream",
-            ...(byokKey ? { "x-byok-key": byokKey } : {}),
+            // The provider is named explicitly: OpenAI and DeepSeek keys share the "sk-" prefix.
+            ...(byokKey ? { "x-byok-key": byokKey, ...(byokProvider ? { "x-byok-provider": byokProvider } : {}) } : {}),
           },
           body: JSON.stringify(input),
           signal: ctrl.signal,
