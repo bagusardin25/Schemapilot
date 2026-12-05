@@ -1,0 +1,6 @@
+# Local report store and build caches never belong in a deployment.
+.data/
+*.db
+*.db-wal
+*.db-shm
+tsconfig.tsbuildinfo
