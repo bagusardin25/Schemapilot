@@ -2,9 +2,9 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, Database, Flame, ShieldAlert, Terminal } from "lucide-react";
+import { ArrowUpRight, Database, ShieldAlert } from "lucide-react";
 import { BONUS_SCENARIOS, PRESET_SCENARIOS } from "@/lib/presets";
-import { TiltCard3D } from "@/components/ui/TiltCard3D";
+import { SurfaceCard } from "@/components/ui/SurfaceCard";
 import { cn, formatNum } from "@/lib/utils";
 
 const CATEGORIES = ["All", "Lock Disaster", "Analytics Bottleneck", "Unsafe Migration"] as const;
@@ -27,18 +27,14 @@ export default function ScenariosPage() {
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         {/* Header */}
         <div className="mx-auto max-w-3xl text-center">
-          <div className="purple-glass-pill inline-flex max-w-full items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold text-amber-tint">
-            <Flame className="h-3.5 w-3.5 shrink-0 text-amber" aria-hidden="true" />
-            <span>Zero-Login Production Disasters · 1-Click Ephemeral Proof</span>
-          </div>
-          <h1 className="metallic-heading mt-5 text-[34px] font-bold leading-tight sm:text-[48px]">
-            Production Disaster Scenarios
+          <p className="eyebrow text-fg-subtle">Scenarios</p>
+          <h1 className="metallic-heading mt-5 text-[38px] sm:text-[54px]">
+            Production disaster scenarios
           </h1>
-          <p className="mt-3 text-sm leading-relaxed text-fg-muted sm:text-base">
-            Every scenario seeds tens of thousands of skewed PostgreSQL rows inside an isolated{" "}
-            <span className="font-semibold text-violet">PGlite</span> sandbox so you can watch
-            SchemaPilot detect blocking locks, reject unsafe drafts, and prove its final patch
-            live.
+          <p className="mt-5 text-sm leading-relaxed text-fg-muted sm:text-base">
+            Each scenario seeds tens of thousands of skewed PostgreSQL rows in an isolated PGlite
+            sandbox, so you can watch SchemaPilot find the blocking locks, reject unsafe drafts
+            and prove its final patch. One click, no login.
           </p>
 
           {/* Category Filter Pills */}
@@ -54,10 +50,10 @@ export default function ScenariosPage() {
                 aria-pressed={filter === cat}
                 onClick={() => setFilter(cat)}
                 className={cn(
-                  "min-h-9 rounded-full border px-4 py-1.5 text-xs font-bold transition-colors",
+                  "min-h-9 rounded-full border px-4 py-1.5 text-[13px] font-medium transition-colors",
                   filter === cat
-                    ? "border-violet bg-brand/12 text-violet dark:bg-brand/30 dark:text-fg"
-                    : "border-line-strong bg-fg/[0.03] text-fg-muted hover:border-fg/35 hover:text-fg"
+                    ? "border-fg/25 bg-fg/[0.07] text-fg"
+                    : "border-line text-fg-muted hover:border-line-strong hover:text-fg"
                 )}
               >
                 {cat}
@@ -69,10 +65,10 @@ export default function ScenariosPage() {
         {/* Section 1: Live Now (Core Verified Presets) */}
         <section aria-labelledby="core-presets-heading" className="mt-14">
           <div className="mb-6 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
-            <h2 id="core-presets-heading" className="metallic-heading text-2xl font-bold">
-              Live Now — Core Presets
+            <h2 id="core-presets-heading" className="metallic-heading text-[1.7rem]">
+              Core presets
             </h2>
-            <span aria-live="polite" className="font-mono-code text-xs text-ok">
+            <span aria-live="polite" className="text-[13px] text-fg-subtle">
               {filteredPrimary.length} runnable{" "}
               {filteredPrimary.length === 1 ? "sandbox" : "sandboxes"}
             </span>
@@ -80,32 +76,31 @@ export default function ScenariosPage() {
 
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
             {filteredPrimary.map((scenario) => (
-              <TiltCard3D
+              <SurfaceCard
                 key={scenario.id}
-                variant="perk"
-                innerClassName="flex min-h-[370px] flex-col justify-between p-6"
+                innerClassName="flex min-h-[360px] flex-col justify-between p-6"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2">
                     <span
                       className={cn(
-                        "tinted tone-text rounded-full px-2.5 py-0.5 font-mono-code text-[11px] font-bold uppercase",
+                        "badge tinted capitalize",
                         SEVERITY_TONE[scenario.severity] ?? "tone-amber"
                       )}
                     >
-                      {scenario.severity}
+                      {scenario.severity.toLowerCase()}
                     </span>
-                    <span className="inline-flex items-center gap-1 font-mono-code text-xs text-violet">
+                    <span className="inline-flex items-center gap-1 font-mono-code text-xs text-fg-subtle">
                       <Database className="h-3 w-3" aria-hidden="true" />
                       {formatNum(scenario.report.rowsSeeded)} rows seeded
                     </span>
                   </div>
 
-                  <h3 className="mt-5 font-display text-xl font-bold leading-snug text-fg">
+                  <h3 className="mt-5 text-[17px] font-semibold leading-snug tracking-[-0.01em] text-fg">
                     {scenario.title}
                   </h3>
 
-                  <div className="tinted tone-ok tone-text mt-3 inline-flex rounded-xl px-3 py-1.5 font-mono-code text-xs font-bold">
+                  <div className="mt-2.5 font-mono-code text-[13px] text-ok">
                     {scenario.headlineMetric}
                   </div>
 
@@ -128,22 +123,21 @@ export default function ScenariosPage() {
                 <div className="mt-6 flex items-center justify-between gap-3 border-t border-line pt-4">
                   <Link
                     href={`/reports/${scenario.report.id}`}
-                    className="inline-flex min-h-9 items-center rounded font-mono-code text-xs font-semibold text-fg-muted underline-offset-4 transition-colors hover:text-fg hover:underline"
+                    className="inline-flex min-h-9 items-center rounded text-[13px] text-fg-muted underline-offset-4 transition-colors hover:text-fg hover:underline"
                   >
-                    View Proof
+                    View proof report
                     <span className="sr-only"> for {scenario.title}</span>
                   </Link>
                   <Link
                     href={`/playground?preset=${scenario.id}&autorun=1`}
-                    className="primary-cta inline-flex min-h-10 items-center gap-1.5 px-4 py-2 text-xs"
+                    className="primary-cta inline-flex min-h-10 items-center gap-1.5 px-4 py-2 text-[13px]"
                   >
-                    <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Load &amp; Prove</span>
+                    <span>Run in sandbox</span>
                     <span className="sr-only">: {scenario.title}</span>
                     <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </Link>
                 </div>
-              </TiltCard3D>
+              </SurfaceCard>
             ))}
           </div>
         </section>
@@ -151,30 +145,29 @@ export default function ScenariosPage() {
         {/* Section 2: Extended Disaster Playbooks */}
         <section aria-labelledby="playbooks-heading" className="mt-20">
           <div className="mb-6 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
-            <h2 id="playbooks-heading" className="metallic-heading text-2xl font-bold">
-              Extended Playbooks
+            <h2 id="playbooks-heading" className="metallic-heading text-[1.7rem]">
+              Extended playbooks
             </h2>
-            <span className="font-mono-code text-xs text-amber-tint">
+            <span className="text-[13px] text-fg-subtle">
               Patterns proven inside the recorded runs
             </span>
           </div>
 
           <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
             {BONUS_SCENARIOS.map((item) => (
-              <TiltCard3D
+              <SurfaceCard
                 key={item.id}
-                variant="amber"
                 innerClassName="flex min-h-[260px] flex-col justify-between p-6"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1 font-mono-code text-[11px] font-bold uppercase text-amber-tint">
-                      <ShieldAlert className="h-3.5 w-3.5 text-amber" aria-hidden="true" />
+                    <span className="inline-flex items-center gap-1.5 text-[13px] text-fg-subtle">
+                      <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
                       {item.category}
                     </span>
                     <span className="font-mono-code text-xs text-ok">{item.metric}</span>
                   </div>
-                  <h3 className="mt-4 font-display text-lg font-bold text-fg">{item.title}</h3>
+                  <h3 className="mt-4 text-[17px] font-semibold leading-snug tracking-[-0.01em] text-fg">{item.title}</h3>
                   <p className="mt-2 text-sm leading-relaxed text-fg-muted">{item.description}</p>
                   {item.evidence ? (
                     <p className="mt-3 rounded-lg border border-line bg-sunken px-3 py-2 font-mono-code text-[11px] leading-relaxed break-words text-fg-muted">
@@ -188,14 +181,14 @@ export default function ScenariosPage() {
                   <span className="font-mono-code text-fg-subtle">{item.rowsLabel}</span>
                   <Link
                     href={`/playground?preset=${item.mapsToPresetId}&autorun=1`}
-                    className="inline-flex min-h-9 items-center gap-1 rounded font-bold text-violet underline-offset-4 hover:underline"
+                    className="inline-flex min-h-9 items-center gap-1 rounded text-[13px] font-medium text-fg underline-offset-4 hover:underline"
                   >
-                    <span>Re-run Live</span>
+                    <span>Run it live</span>
                     <span className="sr-only">: {item.title}</span>
                     <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </Link>
                 </div>
-              </TiltCard3D>
+              </SurfaceCard>
             ))}
           </div>
         </section>

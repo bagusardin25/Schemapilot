@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Menu, X, Terminal, ArrowUpRight, ShieldCheck } from "lucide-react";
+import { ArrowRight, Menu, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { SchemaPilotMark } from "./SchemaPilotMark";
@@ -12,7 +12,7 @@ const NAV_LINKS = [
   { href: "/playground", label: "Playground" },
   { href: "/scenarios", label: "Scenarios" },
   { href: "/architecture", label: "Architecture" },
-  { href: "/reports/rpt-flash-sale-01", label: "Live Proof" },
+  { href: "/reports/rpt-flash-sale-01", label: "Proof report" },
 ];
 
 function isActive(pathname: string, href: string) {
@@ -22,7 +22,6 @@ function isActive(pathname: string, href: string) {
 
 export function Navbar() {
   const pathname = usePathname();
-  // The menu remembers the page it was opened on, so navigating away closes it by itself.
   const [openOn, setOpenOn] = useState<string | null>(null);
   const mobileOpen = openOn === pathname;
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -41,70 +40,44 @@ export function Navbar() {
   }, [mobileOpen]);
 
   return (
-    <header className="sticky top-0 z-50 w-full border-b border-line bg-canvas/75 backdrop-blur-xl">
-      <div className="mx-auto flex h-[74px] max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-        {/* Left Wordmark */}
+    <header className="sticky top-0 z-50 w-full border-b border-line bg-canvas/85 backdrop-blur-md">
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
         <Link
           href="/"
           aria-label="SchemaPilot home"
-          className="group flex shrink-0 items-center gap-2.5 rounded-lg"
+          className="flex shrink-0 items-center gap-2 rounded-md text-fg"
         >
-          <SchemaPilotMark className="h-8 w-8 transition-transform duration-300 group-hover:scale-105" />
-          <span className="flex flex-col">
-            <span className="font-display text-[17px] font-bold tracking-tight text-fg">
-              schemapilot
-            </span>
-            <span className="hidden text-[11px] font-semibold uppercase tracking-[0.14em] text-violet sm:inline-block">
-              Postgres Proof Guard
-            </span>
-          </span>
+          <SchemaPilotMark className="h-6 w-6" />
+          <span className="text-[15px] font-semibold tracking-[-0.01em]">SchemaPilot</span>
         </Link>
 
-        {/* Desktop Navigation */}
-        <div className="hidden items-center gap-3 md:flex lg:gap-4">
-          <nav
-            aria-label="Primary"
-            className="flex items-center gap-1 rounded-full border border-line bg-surface/70 px-2 py-1.5 backdrop-blur-md"
-          >
-            {NAV_LINKS.map((item) => {
-              const active = isActive(pathname, item.href);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  aria-current={active ? "page" : undefined}
-                  className={cn(
-                    "rounded-full px-3.5 py-1.5 text-[13.5px] font-semibold transition-colors duration-200",
-                    active
-                      ? "bg-brand/12 text-violet ring-1 ring-violet/45 dark:bg-brand/30 dark:text-fg"
-                      : "text-fg-muted hover:bg-fg/[0.06] hover:text-fg"
-                  )}
-                >
-                  {item.label}
-                </Link>
-              );
-            })}
-          </nav>
+        <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
+          {NAV_LINKS.map((item) => {
+            const active = isActive(pathname, item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "whitespace-nowrap rounded-md px-3 py-2 text-sm transition-colors duration-150",
+                  active ? "text-fg" : "text-fg-muted hover:text-fg"
+                )}
+              >
+                {item.label}
+              </Link>
+            );
+          })}
+        </nav>
 
-          {/* Status pill */}
-          <div className="tinted tone-ok tone-text hidden items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold xl:flex">
-            <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-ok-solid opacity-75 motion-reduce:hidden" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-ok-solid" />
-            </span>
-            PGlite Sandbox Ready
-          </div>
-
+        {/* Right controls */}
+        <div className="hidden items-center gap-2.5 md:flex">
           <ThemeToggle />
-
-          {/* Signature Dual-Glow Pill CTA */}
           <Link
             href="/playground"
-            className="primary-cta hidden items-center gap-2 px-5 py-2.5 text-[13.5px] leading-none lg:inline-flex"
+            className="primary-cta hidden h-9 items-center whitespace-nowrap px-3.5 text-[13px] leading-none lg:inline-flex"
           >
-            <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Launch Sandbox</span>
-            <ArrowUpRight className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
+            Launch sandbox
           </Link>
         </div>
 
@@ -121,9 +94,9 @@ export function Navbar() {
             aria-controls="mobile-nav"
           >
             {mobileOpen ? (
-              <X className="h-5 w-5" aria-hidden="true" />
+              <X className="h-4 w-4" aria-hidden="true" />
             ) : (
-              <Menu className="h-5 w-5" aria-hidden="true" />
+              <Menu className="h-4 w-4" aria-hidden="true" />
             )}
           </button>
         </div>
@@ -133,9 +106,9 @@ export function Navbar() {
       {mobileOpen && (
         <div
           id="mobile-nav"
-          className="max-h-[calc(100dvh-74px)] overflow-y-auto border-t border-line bg-surface px-4 py-4 shadow-pop md:hidden"
+          className="max-h-[calc(100dvh-64px)] overflow-y-auto border-t border-line bg-surface px-4 py-4 shadow-pop md:hidden"
         >
-          <nav aria-label="Primary" className="flex flex-col gap-2">
+          <nav aria-label="Primary" className="flex flex-col gap-1">
             {NAV_LINKS.map((item) => {
               const active = isActive(pathname, item.href);
               return (
@@ -145,29 +118,24 @@ export function Navbar() {
                   onClick={() => setOpenOn(null)}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "flex min-h-12 items-center justify-between rounded-xl px-4 py-3 text-sm font-semibold transition-colors",
+                    "flex min-h-11 items-center justify-between rounded-md px-3 py-2.5 text-sm transition-colors",
                     active
-                      ? "bg-brand/12 text-violet ring-1 ring-violet/45 dark:bg-brand/25 dark:text-fg"
-                      : "text-fg-muted hover:bg-fg/[0.06] hover:text-fg"
+                      ? "bg-fg/[0.06] text-fg"
+                      : "text-fg-muted hover:bg-fg/[0.04] hover:text-fg"
                   )}
                 >
                   <span>{item.label}</span>
-                  <ArrowUpRight className="h-4 w-4 opacity-60" aria-hidden="true" />
+                  <ArrowRight className="h-4 w-4 opacity-50" aria-hidden="true" />
                 </Link>
               );
             })}
           </nav>
-          <div className="tinted tone-ok tone-text mt-3 flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-medium">
-            <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>3 Deterministic Gates · Ephemeral PGlite Sandbox</span>
-          </div>
           <Link
             href="/playground"
             onClick={() => setOpenOn(null)}
-            className="primary-cta mt-3 flex min-h-12 items-center justify-center gap-2 px-5 py-3 text-sm"
+            className="primary-cta mt-4 flex min-h-11 items-center justify-center px-4 py-2.5 text-sm"
           >
-            <Terminal className="h-4 w-4" aria-hidden="true" />
-            <span>Launch Audit Sandbox</span>
+            Launch sandbox
           </Link>
         </div>
       )}

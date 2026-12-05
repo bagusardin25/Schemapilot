@@ -2,7 +2,7 @@
  * SSE protocol shared by the backend (`/api/audits/[id]/stream`) and the playground UI.
  * Kept free of server-only imports so client components can use it.
  */
-import type { AgentId, AgentStatus, AuditStage, GateId, TraceLogEntry } from "./types";
+import type { AgentId, AgentStatus, AuditReport, AuditStage, GateId, TraceLogEntry } from "./types";
 
 export type PipelineStage = Exclude<AuditStage, "idle" | "completed" | "error">;
 
@@ -80,6 +80,8 @@ export type AuditEventBody =
       reportUrl: string;
       status: "verified" | "partial";
       summary: AuditSummaryLite;
+      /** The full report, attached only by the stream form of POST /api/audits. */
+      report?: AuditReport;
     }
   | { type: "audit_error"; message: string; recoverable: boolean };
 

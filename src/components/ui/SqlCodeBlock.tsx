@@ -61,17 +61,18 @@ function tokenClass(tok: string, language: CodeLanguage): string {
   }
   if (language === "sql") {
     const upper = tok.toUpperCase();
-    if (SAFE_TOKENS.has(upper)) return "font-semibold text-ok";
-    if (DANGER_TOKENS.has(upper)) return "font-semibold text-bad";
-    if (SQL_KEYWORDS.has(upper)) return "font-semibold text-violet";
+    if (SAFE_TOKENS.has(upper)) return "font-medium text-ok";
+    if (DANGER_TOKENS.has(upper)) return "font-medium text-bad";
+    if (SQL_KEYWORDS.has(upper)) return "font-medium text-violet";
   } else if (TS_KEYWORDS.has(tok)) {
-    return "font-semibold text-violet";
+    return "font-medium text-violet";
   }
   if (/^\d+(\.\d+)?$/.test(tok)) return "text-amber";
   return "text-fg/90";
 }
 
-function highlightLine(line: string, language: CodeLanguage): React.ReactNode[] {
+/** One line of code as highlighted spans. Shared with the landing page's product previews. */
+export function highlightLine(line: string, language: CodeLanguage = "sql"): React.ReactNode[] {
   const commentIdx = findCommentStart(line, COMMENT_MARKER[language]);
   const codePart = commentIdx >= 0 ? line.slice(0, commentIdx) : line;
   const commentPart = commentIdx >= 0 ? line.slice(commentIdx) : "";
@@ -138,22 +139,23 @@ export function SqlCodeBlock({
   return (
     <div
       className={cn(
-        "min-w-0 overflow-hidden rounded-xl border border-line bg-sunken",
+        "min-w-0 overflow-hidden rounded-lg border border-line bg-sunken",
         className
       )}
     >
       {(title || badge) && (
-        <div className="flex items-center justify-between gap-3 border-b border-line bg-surface-2 px-3.5 py-2">
+        <div className="flex items-center justify-between gap-3 border-b border-line bg-surface px-3.5 py-2">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
             {title && (
-              <span className="wrap-anywhere font-mono-code text-xs font-semibold text-fg">
+              <span className="wrap-anywhere text-xs font-medium text-fg">
                 {title}
               </span>
             )}
             {badge && (
               <span
                 className={cn(
-                  "tinted tone-text rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider",
+                  "badge",
+                  badgeTone !== "neutral" && "tinted",
                   BADGE_TONES[badgeTone]
                 )}
               >
@@ -164,7 +166,7 @@ export function SqlCodeBlock({
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md border border-line-strong bg-fg/[0.04] px-2.5 py-1 text-xs font-semibold text-fg-muted transition-colors hover:bg-fg/10 hover:text-fg"
+            className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-fg-muted transition-colors hover:bg-fg/[0.06] hover:text-fg"
           >
             {copyState === "copied" ? (
               <>

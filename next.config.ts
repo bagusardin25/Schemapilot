@@ -9,9 +9,15 @@ const nextConfig: NextConfig = {
   // their .wasm/.data files relative to their own package folder at runtime.
   serverExternalPackages: ["libpg-query", "@electric-sql/pglite"],
   // The PGlite worker is started by file path (src/server/sandbox/pglite-worker.mjs), so the
-  // file tracer cannot see it; keep it and PGlite's runtime files in traced deployments.
+  // file tracer cannot see it; keep it and PGlite's runtime files in traced deployments. The
+  // package.json is needed too: the worker's `import "@electric-sql/pglite"` resolves through
+  // its "exports" map (including "./contrib/*").
   outputFileTracingIncludes: {
-    "/api/**/*": ["./src/server/sandbox/pglite-worker.mjs", "./node_modules/@electric-sql/pglite/dist/**/*"],
+    "/api/**/*": [
+      "./src/server/sandbox/pglite-worker.mjs",
+      "./node_modules/@electric-sql/pglite/package.json",
+      "./node_modules/@electric-sql/pglite/dist/**/*",
+    ],
   },
 };
 

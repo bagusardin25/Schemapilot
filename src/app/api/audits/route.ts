@@ -3,14 +3,18 @@ import { AuditRequestSchema } from "@/lib/types";
 import { config } from "@/server/config";
 import { apiError, clientIp, rateLimitHeaders, readJson } from "@/server/http";
 import { detectByokProvider } from "@/server/llm/providers";
-import { auditTitle, executeAudit, matchPreset, type AuditRequest } from "@/server/orchestrator/pipeline";
+import { auditTitle, cancelAudit, executeAudit, matchPreset, type AuditRequest } from "@/server/orchestrator/pipeline";
 import { registry, sweepRuns } from "@/server/orchestrator/registry";
 import { AuditRun } from "@/server/orchestrator/run";
 import { limiter } from "@/server/rate-limit";
+import { SSE_HEADERS, runEventStream, sseNamed } from "@/server/sse";
 import { SqlParseError, splitStatements } from "@/server/sql/parser";
 import { parseWorkload } from "@/server/sql/workload";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+/** Seconds. The stream form keeps the request open for the whole audit (Vercel Hobby allows up to 300). */
+export const maxDuration = 300;
 
 const FIELDS = { schemaSql: "Schema DDL", migrationSql: "Migration SQL", workloadSql: "Workload SQL" } as const;
 type Field = keyof typeof FIELDS;
@@ -44,10 +48,21 @@ async function precheckSql(req: AuditRequest): Promise<Response | null> {
 
 const newId = () => randomBytes(9).toString("base64url");
 
+/** The stream form is asked for with `Accept: text/event-stream` or `?stream=1`. */
+function wantsStream(req: Request): boolean {
+  return (req.headers.get("accept") ?? "").includes("text/event-stream") || new URL(req.url).searchParams.get("stream") === "1";
+}
+
 /**
  * POST /api/audits — validates the request, applies the per-IP limit (guest, or the looser BYOK
- * ceiling when `x-byok-key` carries a Gemini/OpenAI key), queues the closed loop and returns
- * `{ auditId }` at once. Progress streams from /api/audits/[id]/stream.
+ * ceiling when `x-byok-key` carries a Gemini/OpenAI key) and queues the closed loop. Two forms:
+ *
+ * - Stream (`Accept: text/event-stream` or `?stream=1`): the response itself is the SSE stream
+ *   of the run, from an `event: accepted` frame to `audit_completed` (which carries the full
+ *   report) or `audit_error`. Closing the connection cancels the audit. The audit and its
+ *   stream always share one request, so this works on serverless hosts.
+ * - Plain: returns `{ auditId }` with HTTP 202 at once; progress streams from
+ *   /api/audits/[id]/stream (single long-running server only).
  *
  * The BYOK key lives only in the closure handed to the pipeline: it is never stored on the run,
  * written to the report or logged.
@@ -128,18 +143,44 @@ export async function POST(req: Request) {
 
   const hasServerKey = !!(config.llm.googleApiKey || config.llm.openaiApiKey);
   const llmSource = config.llm.mode === "off" ? "deterministic" : byokProvider ? "byok" : hasServerKey ? "server" : "deterministic";
-  return Response.json(
-    {
-      auditId: id,
-      status: run.status,
-      queuePosition: run.status === "queued" ? queue.queued : 0,
-      title: run.title,
-      presetId: preset?.id ?? null,
-      llm: { source: llmSource, provider: llmSource === "byok" ? byokProvider : null },
-      streamUrl: `/api/audits/${id}/stream`,
-      statusUrl: `/api/audits/${id}`,
-      reportUrl: `/reports/${id}`,
-    },
-    { status: 202, headers: { "Cache-Control": "no-store", ...rateLimitHeaders(decision) } }
-  );
+  const accepted = {
+    auditId: id,
+    status: run.status,
+    queuePosition: run.status === "queued" ? queue.queued : 0,
+    title: run.title,
+    presetId: preset?.id ?? null,
+    llm: { source: llmSource, provider: llmSource === "byok" ? byokProvider : null },
+    streamUrl: `/api/audits/${id}/stream`,
+    statusUrl: `/api/audits/${id}`,
+    reportUrl: `/reports/${id}`,
+  };
+  if (!wantsStream(req)) {
+    return Response.json(accepted, { status: 202, headers: { "Cache-Control": "no-store", ...rateLimitHeaders(decision) } });
+  }
+
+  /** Ends the run whether it is still waiting for a sandbox or already running. */
+  const stop = (reason: string) => {
+    if (run.finished) return;
+    if (queue.drop(run)) {
+      // Never started: nothing else will emit its terminal event.
+      run.error = `${reason} before it started`;
+      run.emit({ type: "audit_error", message: `Audit stopped: ${reason} before it started.`, recoverable: true });
+      run.finish("cancelled");
+    } else {
+      cancelAudit(run, reason);
+    }
+  };
+  if (config.streamBudgetMs > 0) {
+    const budget = setTimeout(() => stop(`the request reached its ${Math.round(config.streamBudgetMs / 1000)} s limit`), config.streamBudgetMs);
+    budget.unref?.();
+  }
+
+  const stream = runEventStream(run, {
+    afterSeq: 0,
+    signal: req.signal,
+    prelude: sseNamed("accepted", accepted),
+    decorate: (e) => (e.type === "audit_completed" && run.report ? { ...e, report: run.report } : e),
+    onAbandon: () => stop("the client disconnected"),
+  });
+  return new Response(stream, { headers: { ...SSE_HEADERS, ...rateLimitHeaders(decision) } });
 }

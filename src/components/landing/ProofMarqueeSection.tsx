@@ -1,197 +1,172 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef } from "react";
 import Link from "next/link";
-import {
-  ArrowUpRight,
-  CheckCircle2,
-  Pause,
-  Play,
-  ShieldCheck,
-  Sparkles,
-  Terminal,
-} from "lucide-react";
+import gsap from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { useGSAP } from "@gsap/react";
+import { ArrowRight, Check } from "lucide-react";
 import { getPresetById } from "@/lib/presets";
 import { formatNum } from "@/lib/utils";
 
-// Receipts are read from the presets' recorded runs (src/lib/showcase).
+gsap.registerPlugin(useGSAP, ScrollTrigger);
+
+// Receipts read directly from the recorded PGlite runs (src/lib/showcase).
 const FLASH = getPresetById("flash-sale-lock");
 const SAAS = getPresetById("saas-analytics-bottleneck");
 const LEDGER = getPresetById("fintech-ledger-migration");
-const SAAS_FIRST_WRITE = SAAS.report.iterationHistory?.[0]?.gates.find((g) => g.gate === "workload_benchmark")?.metrics
-  .writeOverheadPct as number | undefined;
-const SAAS_DIGEST = SAAS.report.queryProofs.find((q) => q.type === "READ");
-const signed = (n: number) => `${n >= 0 ? "+" : ""}${n}%`;
 
-const PROOF_RECEIPTS = [
+const signed = (n: number) => `${n >= 0 ? "+" : "−"}${Math.abs(n)}%`;
+
+const VERIFIED_RECEIPTS = [
   {
-    tag: "FLASH SALE PR #418",
-    metric: FLASH.headlineMetric,
-    detail: `Shared buffers dropped ${FLASH.report.summary.bufferReductionPct}% · ${FLASH.report.summary.locksEliminated} lock hazards removed (CONCURRENTLY, NOT VALID, lock_timeout).`,
+    id: FLASH.id,
+    reportId: FLASH.report.id,
+    prTag: "PR #418 · E-commerce checkout",
+    title: FLASH.shortTitle,
+    headline: `${FLASH.report.summary.speedupMultiplier}×`,
+    subMetric: `${FLASH.report.summary.beforeReadMs} ms → ${FLASH.report.summary.afterReadMs} ms`,
+    stats: [
+      { label: "Buffers reduced", value: `−${FLASH.report.summary.bufferReductionPct}%` },
+      { label: "Lock hazards", value: `${FLASH.report.summary.locksEliminated} → 0` },
+      { label: "Rows seeded", value: formatNum(FLASH.report.rowsSeeded) },
+    ],
+    note: "Converted a blocking CHECK and a non-concurrent index into expand–contract with a verified rollback.",
   },
   {
-    tag: "SAAS ANALYTICS PR #209",
-    metric: SAAS.headlineMetric,
-    detail:
-      SAAS.report.iterations > 1 && SAAS_FIRST_WRITE !== undefined
-        ? `Iteration 1 rejected at ${signed(SAAS_FIRST_WRITE)} write cost -> ${SAAS.report.droppedIndexes?.length ?? 0} naive indexes consolidated to ${signed(SAAS.report.summary.writeOverheadPct)}.`
-        : `Verified with ${signed(SAAS.report.summary.writeOverheadPct)} write cost.`,
+    id: SAAS.id,
+    reportId: SAAS.report.id,
+    prTag: "PR #209 · Multi-tenant analytics",
+    title: SAAS.shortTitle,
+    headline: `${SAAS.report.summary.speedupMultiplier}×`,
+    subMetric: `${SAAS.report.summary.beforeReadMs} ms → ${SAAS.report.summary.afterReadMs} ms`,
+    stats: [
+      { label: "Write overhead", value: signed(SAAS.report.summary.writeOverheadPct) },
+      { label: "Self-corrections", value: `${SAAS.report.iterations} iterations` },
+      { label: "SHA-256 drift", value: "0.00%" },
+    ],
+    note: "Rejected the over-indexed draft in iteration 1, rewrote a non-sargable DATE() filter and proved an exact rowset match.",
   },
   {
-    tag: "FINTECH LEDGER PR #904",
-    metric: LEDGER.headlineMetric,
-    detail: "Converted the full-table-rewrite ALTER TYPE into Expand (shadow column + trigger) -> Backfill -> Contract.",
-  },
-  {
-    tag: "SEMANTIC EQUIVALENCE",
-    metric: "SHA-256 Exact Match",
-    detail: `${SAAS_DIGEST?.beforeHash.slice(0, 16) ?? ""}... identical before and after across ${formatNum(SAAS.report.rowsSeeded)} seeded rows.`,
-  },
-  {
-    tag: "RESILIENT FALLBACK",
-    metric: "Gemini 4 <-> GPT-6",
-    detail: "Zod v4 strict schemas + automatic provider failover recorded in live SSE trace.",
-  },
-  {
-    tag: "ROLLBACK VERIFIED",
-    metric: "Lossless Undo Tested",
-    detail: "Every approved migration executes Expand -> Contract -> Rollback inside PGlite.",
+    id: LEDGER.id,
+    reportId: LEDGER.report.id,
+    prTag: "PR #904 · Fintech settlement",
+    title: LEDGER.shortTitle,
+    headline: `${LEDGER.report.summary.locksEliminated} → 0`,
+    subMetric: `lock hazards · ${LEDGER.report.summary.speedupMultiplier}× read speedup`,
+    stats: [
+      { label: "Table rewrite", value: "Eliminated" },
+      { label: "Write overhead", value: signed(LEDGER.report.summary.writeOverheadPct) },
+      { label: "Rows seeded", value: formatNum(LEDGER.report.rowsSeeded) },
+    ],
+    note: "Replaced an ALTER COLUMN TYPE rewrite with a shadow column, sync trigger, batched backfill and atomic swap.",
   },
 ];
-
-const ECOSYSTEM_BADGES = [
-  "PostgreSQL 16 / 17",
-  "@electric-sql/pglite 0.6",
-  "Prisma Migrate (.sql)",
-  "Drizzle Kit Migrations",
-  "TypeORM / Knex",
-  "Python Alembic Raw SQL",
-  "GitHub Public PR Diffs",
-  "Next.js 16.5 + React 19.3",
-  "Vercel AI SDK 7.1",
-  "Zod 4.6 Strict Schemas",
-  "EXPLAIN (ANALYZE, BUFFERS)",
-  "Expand-Contract Zero-Downtime",
-];
-
-/** Each track renders its list twice for a seamless loop; the copy is hidden from assistive tech. */
-const LOOP_COPIES = [false, true] as const;
 
 export function ProofMarqueeSection() {
-  const [paused, setPaused] = useState(false);
+  const sectionRef = useRef<HTMLElement>(null);
+
+  useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+      mm.add("(prefers-reduced-motion: no-preference)", () => {
+        gsap.from(".receipt-reveal", {
+          y: 12,
+          opacity: 0,
+          duration: 0.6,
+          stagger: 0.08,
+          ease: "power2.out",
+          scrollTrigger: {
+            trigger: sectionRef.current,
+            start: "top 80%",
+            once: true,
+          },
+        });
+      });
+    },
+    { scope: sectionRef }
+  );
 
   return (
-    <section className="relative py-20 sm:py-28">
+    <section ref={sectionRef} className="relative py-24 sm:py-28">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="mx-auto max-w-2xl text-center">
-          <p className="eyebrow text-amber">Verified Receipts &amp; Ecosystem</p>
-          <h2 className="metallic-heading mt-3 text-[28px] font-bold leading-tight sm:text-[40px]">
-            Deterministic Proof, Not LLM Guesswork
-          </h2>
-        </div>
-
-        {/* Moving content needs a stop control (also pauses on hover) */}
-        <div className="mt-8 flex justify-center motion-reduce:hidden sm:justify-end">
-          <button
-            type="button"
-            onClick={() => setPaused((value) => !value)}
-            className="btn-secondary min-h-9 px-3.5 py-1.5 text-xs"
-          >
-            {paused ? (
-              <Play className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span>{paused ? "Play receipts ticker" : "Pause receipts ticker"}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Dual-Row Pure-CSS Infinite Marquee */}
-      <div
-        data-paused={paused}
-        className="marquee-wrapper relative mt-5 space-y-4 overflow-hidden py-1 [mask-image:linear-gradient(to_right,transparent,black_8%,black_92%,transparent)]"
-      >
-        {/* Row 1: Proof Cards Left */}
-        <div className="marquee-track-left">
-          {LOOP_COPIES.map((isCopy) => (
-            <ul key={String(isCopy)} aria-hidden={isCopy || undefined} className="flex shrink-0">
-              {PROOF_RECEIPTS.map((item) => (
-                <li
-                  key={item.tag}
-                  className="mr-4 w-[300px] shrink-0 rounded-2xl border border-line-strong bg-surface/85 p-5 shadow-card backdrop-blur-sm sm:w-[360px]"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono-code text-[11px] font-bold tracking-wider text-violet">
-                      {item.tag}
-                    </span>
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-ok" aria-hidden="true" />
-                  </div>
-                  <div className="mt-2 font-display text-lg font-bold text-fg">{item.metric}</div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-fg-muted">{item.detail}</p>
-                </li>
-              ))}
-            </ul>
-          ))}
-        </div>
-
-        {/* Row 2: Ecosystem Chips Right */}
-        <div className="marquee-track-right">
-          {LOOP_COPIES.map((isCopy) => (
-            <ul key={String(isCopy)} aria-hidden={isCopy || undefined} className="flex shrink-0">
-              {ECOSYSTEM_BADGES.map((badge) => (
-                <li
-                  key={badge}
-                  className="mr-3 inline-flex shrink-0 items-center gap-2 rounded-full border border-line-strong bg-surface/90 px-4 py-2 font-mono-code text-xs font-medium text-fg-muted"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5 text-amber" aria-hidden="true" />
-                  <span>{badge}</span>
-                </li>
-              ))}
-            </ul>
-          ))}
-        </div>
-      </div>
-
-      {/* Rounded Cosmic CTA Band — stays night-themed in both modes */}
-      <div className="mx-auto mt-24 max-w-5xl px-4 sm:px-6 lg:px-8">
-        <div
-          data-theme="dark"
-          className="relative overflow-hidden rounded-[40px] border border-line-strong bg-gradient-to-b from-[#151226] via-[#0d0d13] to-[#08080c] px-6 py-14 text-center shadow-[0_36px_90px_-40px_rgb(46_28_120/0.75)] sm:rounded-[64px] sm:px-14 sm:py-16"
-        >
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-24 left-1/2 h-64 w-[480px] max-w-full -translate-x-1/2 rounded-full bg-[#5522DF]/35 blur-[90px]"
-          />
-          <div className="relative z-10">
-            <span className="tinted tone-amber tone-text inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-mono-code text-[11px] font-bold uppercase tracking-wider">
-              <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
-              Zero Login Required · Guest Sandbox Active
-            </span>
-            <h2 className="mt-5 font-display text-3xl font-bold text-fg sm:text-4xl">
-              Watch 5 Agents Prove a Migration Live
+        <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
+          <div>
+            <p className="eyebrow text-fg-subtle">Receipts</p>
+            <h2 className="display-serif mt-5 text-[clamp(2.1rem,3.6vw,3rem)]">
+              Deterministic benchmarks, not guesswork.
             </h2>
-            <p className="mx-auto mt-3 max-w-xl text-sm leading-relaxed text-fg-muted sm:text-base">
-              Pick one of our 3 real production disasters — or paste your own PostgreSQL migration
-              or public GitHub PR URL — and inspect live EXPLAIN benchmarks in seconds.
-            </p>
-            <div className="mt-8 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
-              <Link
-                href="/playground"
-                className="primary-cta inline-flex min-h-12 items-center justify-center gap-2.5 px-7 py-3.5 text-sm"
-              >
-                <Terminal className="h-4 w-4" aria-hidden="true" />
-                <span>Open Audit Playground</span>
-                <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-              </Link>
-              <Link
-                href="/architecture"
-                className="btn-secondary min-h-12 rounded-2xl px-6 py-3.5 text-sm"
-              >
-                Inspect 35% Architecture Deep-Dive
-              </Link>
-            </div>
           </div>
+          <Link
+            href="/scenarios"
+            className="group inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded text-sm font-medium text-fg sm:mb-1.5"
+          >
+            <span className="link-quiet">Explore all scenarios</span>
+            <ArrowRight
+              className="h-3.5 w-3.5 text-fg-subtle transition-transform duration-200 group-hover:translate-x-0.5"
+              aria-hidden="true"
+            />
+          </Link>
+        </div>
+
+        {/* Three recorded receipts */}
+        <div className="mt-12 grid grid-cols-1 gap-5 lg:grid-cols-3">
+          {VERIFIED_RECEIPTS.map((receipt) => (
+            <article key={receipt.id} className="receipt-reveal card flex min-w-0 flex-col">
+              <div className="flex-1 p-6">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-[13px] text-fg-subtle">{receipt.prTag}</span>
+                  <span className="inline-flex shrink-0 items-center gap-1 text-[13px] font-medium text-ok">
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    Pass
+                  </span>
+                </div>
+
+                <h3 className="mt-5 text-[17px] font-medium tracking-[-0.01em] text-fg">
+                  {receipt.title}
+                </h3>
+
+                <p className="mt-4 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <span className="display-serif text-[2.75rem] leading-none tracking-[-0.025em] [font-variant-numeric:lining-nums_tabular-nums]">
+                    {receipt.headline}
+                  </span>
+                  <span className="font-mono-code text-xs text-fg-muted">{receipt.subMetric}</span>
+                </p>
+
+                <p className="mt-4 text-sm leading-relaxed text-fg-muted">{receipt.note}</p>
+              </div>
+
+              <dl className="grid grid-cols-3 gap-3 border-t border-dashed border-line-strong px-6 py-4">
+                {receipt.stats.map((st) => (
+                  <div key={st.label} className="min-w-0">
+                    <dt className="text-xs text-fg-subtle">{st.label}</dt>
+                    <dd className="mt-1 font-mono-code text-[13px] text-fg">{st.value}</dd>
+                  </div>
+                ))}
+              </dl>
+
+              <div className="flex items-center justify-between gap-3 border-t border-line bg-sunken px-6 py-3.5 text-[13px]">
+                <Link
+                  href={`/reports/${receipt.reportId}`}
+                  className="inline-flex min-h-8 items-center rounded text-fg-muted transition-colors hover:text-fg"
+                >
+                  View proof report
+                  <span className="sr-only">: {receipt.title}</span>
+                </Link>
+                <Link
+                  href={`/playground?preset=${receipt.id}`}
+                  className="group inline-flex min-h-8 items-center gap-1.5 rounded font-medium text-fg"
+                >
+                  <span className="link-quiet">Run it live</span>
+                  <span className="sr-only">: {receipt.title}</span>
+                  <ArrowRight
+                    className="h-3.5 w-3.5 text-fg-subtle transition-transform duration-200 group-hover:translate-x-0.5"
+                    aria-hidden="true"
+                  />
+                </Link>
+              </div>
+            </article>
+          ))}
         </div>
       </div>
     </section>

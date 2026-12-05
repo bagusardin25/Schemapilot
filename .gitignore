@@ -12,3 +12,7 @@ out/
 
 # SchemaPilot report store (SQLite + WAL/SHM files)
 .data/
+
+.vercel
+.env*
+!.env.example

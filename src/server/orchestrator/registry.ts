@@ -3,7 +3,7 @@ import { AuditRun } from "./run";
 
 /**
  * Process-wide audit registry and admission queue. Each running audit holds a PGlite sandbox
- * (~300 MB), so at most `maxConcurrentAudits` run at once and up to `maxQueuedAudits` wait.
+ * (~500 MB at peak), so at most `maxConcurrentAudits` run at once and up to `maxQueuedAudits` wait.
  * Stored on globalThis so dev-server hot reloads keep in-flight audits reachable.
  */
 
