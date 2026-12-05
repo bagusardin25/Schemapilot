@@ -216,8 +216,8 @@ interface GhPull {
   merged: boolean;
   html_url: string;
   changed_files: number;
-  head: { sha: string; repo: { full_name: string } | null };
-  base: { sha: string; repo: { full_name: string } };
+  head: { sha: string; repo: { full_name: string; private?: boolean } | null };
+  base: { sha: string; repo: { full_name: string; private?: boolean } };
 }
 
 interface GhFile {
@@ -276,6 +276,11 @@ async function fetchFromGitHub(ref: { owner: string; repo: string; number: numbe
   const headSha = pull.head?.sha;
   const baseSha = pull.base?.sha;
   if (!SHA.test(headSha ?? "") || !SHA.test(baseSha ?? "")) throw new GitHubImportError(502, "github_error", "GitHub returned a pull request without commit ids.");
+  // The server's token may be able to read repositories a visitor cannot. Import is for public
+  // pull requests only, whatever the token could reach.
+  if (pull.base?.repo?.private || pull.head?.repo?.private) {
+    throw new GitHubImportError(403, "github_forbidden", "This pull request belongs to a private repository. PR import reads public repositories only; paste the SQL directly instead.");
+  }
   const baseRepo = pull.base.repo.full_name;
   const headRepo = pull.head.repo?.full_name ?? baseRepo; // a deleted fork keeps its commits reachable from the base repo
   const warnings: string[] = [];
