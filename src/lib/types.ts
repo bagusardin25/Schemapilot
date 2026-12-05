@@ -46,13 +46,25 @@ export interface ExplainPlanNode {
   children?: ExplainPlanNode[];
 }
 
+export type LockMode =
+  | "ACCESS EXCLUSIVE"
+  | "EXCLUSIVE"
+  | "SHARE ROW EXCLUSIVE"
+  | "SHARE"
+  | "SHARE UPDATE EXCLUSIVE"
+  | "ROW EXCLUSIVE";
+
 export interface LockHazard {
   id: string;
   statement: string;
-  lockMode: "ACCESS EXCLUSIVE" | "SHARE" | "SHARE UPDATE EXCLUSIVE" | "ROW EXCLUSIVE";
+  lockMode: LockMode;
   severity: "critical" | "high" | "medium";
   impact: string;
   remediation: string;
+  /** Deterministic rule that fired (e.g. INDEX_NOT_CONCURRENT). */
+  rule?: string;
+  /** Measured evidence from replaying the original migration in the sandbox. */
+  evidence?: string;
 }
 
 export interface QueryEquivalence {
@@ -68,6 +80,32 @@ export interface QueryEquivalence {
   afterMs: number;
   beforeBuffers: number;
   afterBuffers: number;
+  /** How the latency was measured (READ: median EXPLAIN ANALYZE; WRITE: batched replay). */
+  method?: string;
+  /** Extra context, e.g. "row order differs among ORDER BY ties". */
+  note?: string;
+  /** Optimized SQL actually executed for the "after" side, when it was rewritten. */
+  optimizedSql?: string;
+}
+
+/** Result of one deterministic gate for one iteration. */
+export interface GateVerdictRecord {
+  gate: GateId;
+  passed: boolean;
+  reason?: string;
+  metrics: Record<string, unknown>;
+}
+
+/** One pass of the closed loop: what the optimizer proposed and what the gates said. */
+export interface IterationRecord {
+  iteration: number;
+  author: "llm" | "deterministic";
+  model: string;
+  strategy: string;
+  passed: boolean;
+  gates: GateVerdictRecord[];
+  feedback?: string;
+  durationMs: number;
 }
 
 export interface TraceLogEntry {
@@ -115,6 +153,29 @@ export interface AuditReport {
   queryProofs: QueryEquivalence[];
   prReviewMarkdown: string;
   traceLogs: TraceLogEntry[];
+
+  /* ---- Fields produced by the live backend (optional so recorded showcases still fit) ---- */
+  /** verified = all 3 gates passed; partial = best attempt after max iterations. */
+  status?: "verified" | "partial";
+  /** Whether agents ran on an LLM or on the deterministic engine only. */
+  mode?: "llm" | "deterministic" | "hybrid";
+  /** Write-overhead budget Gate 3 enforced, in percent. */
+  writeBudgetPct?: number;
+  /** Workload query whose EXPLAIN trees are shown (the slowest baseline READ). */
+  targetQueryId?: string;
+  rowsByTable?: Record<string, number>;
+  modelsUsed?: string[];
+  prUrl?: string;
+  executiveSummary?: string;
+  rationale?: string;
+  /** Final gate verdicts of the reported iteration. */
+  gates?: GateVerdictRecord[];
+  iterationHistory?: IterationRecord[];
+  /** Blocking hazards still present in the final patch (0 when verified). */
+  remainingHazards?: number;
+  optimizedQueries?: { queryId: string; label: string; originalSql: string; optimizedSql: string }[];
+  droppedIndexes?: { name: string; reason: string }[];
+  inputs?: { schemaSql: string; migrationSql: string; workloadSql: string };
 }
 
 export interface PresetScenario {
@@ -125,6 +186,7 @@ export interface PresetScenario {
   category: "Lock Disaster" | "Analytics Bottleneck" | "Unsafe Migration" | "Index Strategy" | "JSONB Tuning" | "Enum Safety";
   severity: "CRITICAL" | "HIGH";
   featured: boolean;
+  /** Seeding target: rows in the largest table of the sandbox (the recorded run's `rowsSeeded` adds the smaller tables). */
   rowsCount: number;
   headlineMetric: string;
   description: string;
@@ -137,10 +199,16 @@ export interface PresetScenario {
 }
 
 export const AuditRequestSchema = z.object({
-  presetId: z.string().optional(),
-  schemaSql: z.string().min(10, "Schema DDL is required").max(50000),
-  migrationSql: z.string().min(5, "Proposed migration SQL is required").max(50000),
-  workloadSql: z.string().min(5, "Workload queries are required").max(50000),
+  presetId: z.string().max(80).optional(),
+  schemaSql: z.string({ error: "Schema DDL is required" }).min(10, "Schema DDL is required").max(50000, "Schema DDL exceeds 50 KB"),
+  migrationSql: z
+    .string({ error: "Proposed migration SQL is required" })
+    .min(5, "Proposed migration SQL is required")
+    .max(50000, "Migration SQL exceeds 50 KB"),
+  workloadSql: z
+    .string({ error: "Workload queries are required" })
+    .min(5, "Workload queries are required")
+    .max(50000, "Workload SQL exceeds 50 KB"),
   prUrl: z.string().url().optional().or(z.literal("")),
 });
 
