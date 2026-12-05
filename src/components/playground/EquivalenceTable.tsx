@@ -1,10 +1,20 @@
 import React from "react";
-import { Check, X } from "lucide-react";
+import { AlertTriangle, Check, X } from "lucide-react";
 import type { QueryEquivalence } from "@/lib/types";
 
 /** READ: identical canonical rowsets. WRITE: same outcome and affected-row count before and after. */
 function MatchBadge({ query }: { query: QueryEquivalence }) {
   const write = query.type === "WRITE";
+  // A READ that fails on the migration as written and on the patch alike is consistent, but it
+  // is a query the migration breaks, not two matching result sets.
+  if (!write && query.matched && query.beforeHash === "error") {
+    return (
+      <span className="badge tinted tone-amber">
+        <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+        Broken by the migration
+      </span>
+    );
+  }
   const label = query.matched ? (write ? "Compatible" : "Exact match") : write ? "Incompatible" : "Mismatch";
   const Icon = query.matched ? Check : X;
   return (
