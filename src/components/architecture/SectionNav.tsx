@@ -47,7 +47,7 @@ export function SectionNav({ items }: { items: SectionNavItem[] }) {
     // Align to the start so the rail is only as tall as its links: a grid item stretched to
     // the full row height has no room to travel, and position: sticky would do nothing.
     <nav aria-label="On this page" className="lg:sticky lg:top-24 lg:self-start">
-      <p className="eyebrow hidden text-fg-subtle lg:block">On this page</p>
+      <p className="hidden text-xs font-medium text-fg-subtle lg:block">On this page</p>
       <ol className="flex flex-wrap gap-2 lg:mt-3 lg:flex-col lg:gap-1">
         {items.map((item) => {
           const active = item.id === activeId;
@@ -57,13 +57,13 @@ export function SectionNav({ items }: { items: SectionNavItem[] }) {
                 href={`#${item.id}`}
                 aria-current={active ? "location" : undefined}
                 className={cn(
-                  "flex min-h-9 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold leading-snug transition-colors lg:border-0 lg:border-l-2 lg:rounded-none lg:px-3 lg:py-2",
+                  "flex min-h-9 items-center gap-2 rounded-lg border px-3 py-1.5 text-[13px] leading-snug transition-colors lg:rounded-none lg:border-0 lg:border-l lg:px-3 lg:py-1.5",
                   active
-                    ? "border-violet bg-brand/10 text-fg lg:bg-transparent"
+                    ? "border-fg/40 bg-fg/[0.07] font-medium text-fg lg:border-fg lg:bg-transparent"
                     : "border-line text-fg-muted hover:border-line-strong hover:text-fg"
                 )}
               >
-                <span className={cn("font-mono-code", active ? "text-amber" : "text-fg-subtle")}>
+                <span className={cn("font-mono-code text-[11px]", active ? "text-fg-muted" : "text-fg-subtle")}>
                   {item.num}
                 </span>
                 <span>{item.title}</span>

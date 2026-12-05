@@ -5,13 +5,10 @@ import {
   CheckCircle2,
   Cpu,
   Database,
-  Fingerprint,
-  Gauge,
   Layers,
   Lock,
   Radio,
   ShieldCheck,
-  Terminal,
 } from "lucide-react";
 import { SqlCodeBlock } from "@/components/ui/SqlCodeBlock";
 import { SectionNav } from "@/components/architecture/SectionNav";
@@ -46,8 +43,8 @@ const ARCHITECTURE_SECTIONS = [
     num: "01",
     id: "topology",
     navTitle: "Agent topology",
-    title: "Multi-Agent Closed-Loop Topology",
-    subtitle: "5 Specialized Agents Coordinated by a Deterministic State Machine",
+    title: "Multi-agent closed-loop topology",
+    subtitle: "Five specialised agents coordinated by a deterministic state machine",
     icon: Cpu,
     body: "Instead of a monolithic prompt wrapper, SchemaPilot divides PostgreSQL auditing into 5 bounded roles communicating over strict Zod v4 contracts. No agent is allowed to declare its own fix valid — control always passes to non-LLM proof gates.",
     specs: [
@@ -62,80 +59,80 @@ const ARCHITECTURE_SECTIONS = [
     num: "02",
     id: "sandbox",
     navTitle: "PGlite sandbox",
-    title: "Isolated Ephemeral PGlite Sandbox",
-    subtitle: "Real PostgreSQL Compiled to WASM, One Instance Per Audit",
+    title: "Isolated, ephemeral PGlite sandbox",
+    subtitle: "Real PostgreSQL compiled to WASM, one instance per audit",
     icon: Database,
     body: "Every audit boots a fresh in-memory @electric-sql/pglite (0.6.1) instance inside a Node.js worker thread. PGlite cannot enforce statement_timeout inside WASM, so every call runs under a watchdog (15 s by default, SP_STATEMENT_TIMEOUT_MS) that terminates the worker on overrun. Seeding ends with VACUUM ANALYZE on every table, and the sandbox is closed in a finally block whatever the outcome.",
     specs: [
-      { label: "Zero Cross-Audit Contamination", desc: "No two audits ever share an instance. By default 2 run at once (SP_MAX_CONCURRENT_AUDITS); the rest wait in a bounded queue of 12 and see their position live." },
-      { label: "Sub-Second Scale Seeding", desc: `generate_series() keeps seeding fast: ${SEEDING}, so the planner picks the plans a production table would get.` },
-      { label: "Zero External DB Risk", desc: "No TCP/SSH credentials and no connection to your database: the schema, migration and workload you paste are all it sees." },
+      { label: "No cross-audit contamination", desc: "No two audits ever share an instance. By default 2 run at once (SP_MAX_CONCURRENT_AUDITS); the rest wait in a bounded queue of 12 and see their position live." },
+      { label: "Sub-second seeding at scale", desc: `generate_series() keeps seeding fast: ${SEEDING}, so the planner picks the plans a production table would get.` },
+      { label: "No external database risk", desc: "No TCP/SSH credentials and no connection to your database: the schema, migration and workload you paste are all it sees." },
     ],
   },
   {
     num: "03",
     id: "gates",
     navTitle: "Proof gates",
-    title: "Three Deterministic Non-LLM Proof Gates",
-    subtitle: "Hard Verification That Rejects Bad Drafts & Forces Self-Correction",
+    title: "Three deterministic proof gates",
+    subtitle: "Verification without an LLM: bad drafts are rejected and sent back for correction",
     icon: ShieldCheck,
     body: "If any gate returns REJECTED, the orchestrator sends exact PostgreSQL errors, lock violations, SHA-256 diffs, or write regression numbers back to OptimizerAgent (bounded to max 3 iterations).",
     specs: [
-      { label: "Gate 1 · Lock & Rollback", desc: "libpg-query AST lock rules over expand, contract and rollback, then a live expand -> contract run with table-rewrite detection, intent coverage against the migration as written, and a replayed rollback that must restore the seeded data." },
-      { label: "Gate 2 · SHA-256 Equivalence", desc: "SHA-256 over canonically sorted READ result sets, migration as written vs patch; WRITE receipts (success + affected rows) must match too. Any drift rejects the patch." },
-      { label: "Gate 3 · Read/Write Tradeoff", desc: "Median of 3 EXPLAIN (ANALYZE, BUFFERS) per READ: the target must be >=1.5x faster or touch >=30% fewer buffers, no other read may slow >25%. Writes replay as 500-row batches; per-row executor cost may rise at most +75% (SP_WRITE_BUDGET_PCT)." },
+      { label: "Gate 1 · Lock and rollback", desc: "libpg-query AST lock rules over expand, contract and rollback, then a live expand → contract run with table-rewrite detection, intent coverage against the migration as written, and a replayed rollback that must restore the seeded data." },
+      { label: "Gate 2 · SHA-256 equivalence", desc: "SHA-256 over canonically sorted READ result sets, migration as written vs patch; WRITE receipts (success + affected rows) must match too. Any drift rejects the patch." },
+      { label: "Gate 3 · Read/write tradeoff", desc: "Median of 3 EXPLAIN (ANALYZE, BUFFERS) per READ: the target must be ≥ 1.5× faster or touch ≥ 30% fewer buffers, and no other read may slow by more than 25%. Writes replay as 500-row batches; per-row executor cost may rise at most +75% (SP_WRITE_BUDGET_PCT)." },
     ],
   },
   {
     num: "04",
     id: "resilience",
-    navTitle: "Failover & BYOK",
-    title: "Vercel AI SDK 7.1 & Resilient Failover",
-    subtitle: "Strict Structured Outputs, Automatic Provider Failover & BYOK",
+    navTitle: "Failover and keys",
+    title: "Structured outputs and resilient failover",
+    subtitle: "Vercel AI SDK 7.1 with automatic provider failover and bring-your-own-key",
     icon: Lock,
     body: "Built on Vercel AI SDK 7.1 using the modern generateText({ output: Output.object({ schema }) }) API (replacing deprecated generateObject) with Zod 4.6 validation and multi-provider fallback.",
     specs: [
-      { label: "Primary Model Tier", desc: "Gemini 4 Hydrogen (fast profiling/seeding) + Gemini 4 Neon (deep SQL optimization); every model ID is overridable via SP_MODEL_*." },
-      { label: "Automatic Failover", desc: "On any provider error (429, 503, timeout, or an object that fails the Zod schema) the call moves to OpenAI GPT-6 Luna / GPT-6.1 Sol, and the trace records why." },
-      { label: "Deterministic Last Resort", desc: "With no API key, or when every model fails, each agent falls back to the deterministic engine, so the sandbox, the gates and the proof still run." },
-      { label: "Guest Rate Limit + BYOK", desc: "10 audits/IP/hour for guests, 60 with a key sent per audit in the x-byok-key header, which is never logged or stored." },
+      { label: "Primary model tier", desc: "Gemini 4 Hydrogen (fast profiling/seeding) + Gemini 4 Neon (deep SQL optimization); every model ID is overridable via SP_MODEL_*." },
+      { label: "Automatic failover", desc: "On any provider error (429, 503, timeout, or an object that fails the Zod schema) the call moves to OpenAI GPT-6 Luna / GPT-6.1 Sol, and the trace records why." },
+      { label: "Deterministic last resort", desc: "With no API key, or when every model fails, each agent falls back to the deterministic engine, so the sandbox, the gates and the proof still run." },
+      { label: "Guest rate limit and own key", desc: "10 audits/IP/hour for guests, 60 with a key sent per audit in the x-byok-key header, which is never logged or stored." },
     ],
   },
   {
     num: "05",
     id: "telemetry",
     navTitle: "SSE telemetry",
-    title: "Real-Time SSE Telemetry & Zero-Timeout Hosting",
-    subtitle: "Transparent Live Execution Trace Deployed on Long-Lived Node.js",
+    title: "Real-time SSE telemetry in a single request",
+    subtitle: "A live execution trace on a long-lived server or a serverless function",
     icon: Radio,
-    body: "Every stage transition, PGlite tool execution, gate verdict, and retry diagnostic streams to the UI via Server-Sent Events (GET /api/audits/[id]/stream). The app is built for a long-lived Node.js host (Railway/Render), so an audit (capped at 6 minutes by default, SP_AUDIT_TIMEOUT_MS) is never cut off by a serverless timeout.",
+    body: "Every stage transition, PGlite tool execution, gate verdict, and retry diagnostic streams to the UI as Server-Sent Events in the response to POST /api/audits itself. The audit and its stream share one request, so it runs on a long-lived Node.js host or inside one Vercel function (maxDuration 300 s; audits are capped at 270 s there and at 6 minutes elsewhere, SP_AUDIT_TIMEOUT_MS). Closing the request cancels the audit.",
     specs: [
-      { label: "Resumable Streams", desc: "Each event carries a sequence id: a reconnect with Last-Event-ID replays only what was missed, and a finished audit answers 204 so EventSource stops retrying." },
-      { label: "Shareable Permalinks", desc: "Completed audits persist in SQLite (SP_DB_PATH) so every verification receipt gets a /reports/[id] URL that survives restarts." },
-      { label: "GitHub Public PR Diffs", desc: "Server-side PR fetcher extracts .sql / Prisma / Drizzle migration files and rebuilds the base schema from a snapshot or from the earlier migrations." },
+      { label: "One-request streams", desc: "Each event carries a sequence id, and the final audit_completed event carries the full report. API clients on a single server can still take the 202 form and follow GET /api/audits/[id]/stream, which resumes with Last-Event-ID." },
+      { label: "Shareable permalinks", desc: "On a long-lived host, completed audits persist in SQLite (SP_DB_PATH) and /reports/[id] survives restarts. On serverless hosts the browser that ran the audit keeps its last 10 reports, and /reports/[id] falls back to that copy." },
+      { label: "Public GitHub PR diffs", desc: "Server-side PR fetcher extracts .sql / Prisma / Drizzle migration files and rebuilds the base schema from a snapshot or from the earlier migrations." },
     ],
   },
   {
     num: "06",
     id: "motion",
-    navTitle: "3D UI & theming",
-    title: "60fps Cosmic 3D UI Architecture",
-    subtitle: "Superteam-Inspired Depth With Zero Heavy WebGL Canvas Overhead",
+    navTitle: "Design system",
+    title: "Ink & Paper design system",
+    subtitle: "CSS-variable tokens, editorial type and restrained motion",
     icon: Layers,
-    body: "Inspired by superteam.fun, SchemaPilot delivers tactile 3D spatial depth using CSS perspective/preserve-3d isometric stacks, spring pointer-tilt cards (Motion 14.14), GSAP 3.15 threat-trace timelines, and pure-CSS GPU-composited starfields, entrance reveals & marquees.",
+    body: "SchemaPilot's interface runs on one set of CSS-variable tokens: warm neutral surfaces, a single Postgres-blue accent, and colour reserved for proof verdicts. Newsreader sets the headings, Geist the interface and Geist Mono the SQL and measurements; motion is limited to short GSAP and Motion reveals and the replay of a recorded audit.",
     specs: [
-      { label: "0 WebGL Runtime Bloat", desc: "No heavy Three.js scene loop draining battery or dropping frames on laptop integrated GPUs." },
-      { label: "Reduced-Motion Compliant", desc: "Respects prefers-reduced-motion and animates strictly transform/opacity/background-position." },
-      { label: "Night & Daylight Themes", desc: "One set of CSS-variable design tokens drives both themes; the choice is saved and applied before first paint." },
+      { label: "No heavy asset downloads", desc: "No images, video or WebGL on the landing page: it is text, hairline rules and measurements read from the recorded runs, including the audit replayed in the hero." },
+      { label: "Reduced-motion compliant", desc: "Honors prefers-reduced-motion by dropping entrance animations and transforms, with accessible keyboard navigation across every control." },
+      { label: "Dark and light themes", desc: "One set of CSS-variable tokens drives both themes with zero flash before first paint." },
     ],
   },
 ];
 
 const READINESS_MATRIX = [
-  { label: "Full-Stack Runtime", val: "Next.js 16.5 + React 19.3", ok: "Unified TS Monolith" },
-  { label: "Sandbox Engine", val: "@electric-sql/pglite 0.6", ok: "Isolated In-Memory PG" },
-  { label: "Structured AI SDK", val: "AI SDK 7.1 + Zod 4.6", ok: "Output.object() + Failover" },
-  { label: "3D Motion Budget", val: "GSAP 3.15 + Motion 14.14", ok: "0 WebGL · 60fps CSS 3D" },
+  { label: "Full-stack runtime", val: "Next.js 16.5 + React 19.3", ok: "One TypeScript monolith" },
+  { label: "Sandbox engine", val: "@electric-sql/pglite 0.6", ok: "Isolated, in-memory Postgres" },
+  { label: "Structured output", val: "AI SDK 7.1 + Zod 4.6", ok: "Output.object() with failover" },
+  { label: "Interface and motion", val: "Tailwind CSS 4 + GSAP 3.15 + Motion", ok: "Light and dark, reduced-motion safe" },
 ];
 
 const ZOD_CONTRACT_SAMPLE = `// src/server/agents/optimizer.ts (abridged): the model decides indexes and
@@ -181,30 +178,27 @@ export default function ArchitecturePage() {
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
         {/* Header */}
         <div className="max-w-3xl">
-          <span className="tinted tone-amber tone-text inline-flex items-center gap-2 rounded-full px-3.5 py-1 font-mono-code text-xs font-bold uppercase tracking-wider">
-            <Gauge className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            35% Technical Architecture Deep-Dive
-          </span>
-          <h1 className="metallic-heading mt-4 text-[34px] font-bold leading-tight sm:text-[50px]">
-            Engineering &amp; Proof Architecture
+          <p className="eyebrow text-fg-subtle">Architecture</p>
+          <h1 className="metallic-heading mt-5 text-[38px] sm:text-[54px]">
+            How the proof is built
           </h1>
           <p className="mt-4 text-base leading-relaxed text-fg-muted">
-            A transparent breakdown of how <strong className="text-fg">SchemaPilot</strong>{" "}
-            combines 5 specialized agents, an isolated ephemeral PostgreSQL engine, and 3
-            non-LLM verification gates inside a unified Next.js 16.5 full-stack monolith.
+            SchemaPilot combines five specialised agents, an isolated and ephemeral PostgreSQL
+            engine, and three verification gates that never ask an LLM, all inside one Next.js
+            16.5 application.
           </p>
         </div>
 
         {/* Live System Readiness Matrix */}
-        <dl className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <dl className="mt-10 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {READINESS_MATRIX.map((item) => (
-            <div key={item.label} className="panel min-w-0 p-4">
-              <dt className="font-mono-code text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
+            <div key={item.label} className="min-w-0 rounded-lg border border-line bg-surface p-4">
+              <dt className="text-xs text-fg-subtle">
                 {item.label}
               </dt>
-              <dd className="mt-1.5 font-display text-sm font-bold text-fg">{item.val}</dd>
-              <dd className="mt-2 inline-flex items-center gap-1.5 font-mono-code text-[11px] text-ok">
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <dd className="mt-1.5 text-sm font-medium text-fg">{item.val}</dd>
+              <dd className="mt-2 inline-flex items-start gap-1.5 text-xs leading-snug text-fg-muted">
+                <CheckCircle2 className="mt-px h-3.5 w-3.5 shrink-0 text-ok" aria-hidden="true" />
                 <span>{item.ok}</span>
               </dd>
             </div>
@@ -231,28 +225,28 @@ export default function ArchitecturePage() {
                   key={sec.num}
                   id={sec.id}
                   aria-labelledby={`${sec.id}-heading`}
-                  className="panel scroll-mt-24 rounded-3xl p-6 sm:p-8"
+                  className="card scroll-mt-24 p-6 sm:p-8"
                 >
                   <div className="flex items-start justify-between gap-4 border-b border-line pb-5">
                     <div className="flex min-w-0 items-start gap-4">
                       <span
                         aria-hidden="true"
-                        className="font-display text-3xl font-extrabold leading-none text-amber sm:text-4xl"
+                        className="pt-1.5 font-mono-code text-xs leading-none text-fg-subtle"
                       >
                         {sec.num}
                       </span>
                       <div className="min-w-0">
                         <h2
                           id={`${sec.id}-heading`}
-                          className="font-display text-xl font-bold text-fg sm:text-2xl"
+                          className="display-serif text-[1.5rem] leading-tight sm:text-[1.75rem]"
                         >
                           {sec.title}
                         </h2>
-                        <p className="mt-1 text-xs font-semibold text-violet">{sec.subtitle}</p>
+                        <p className="mt-1.5 text-[13px] leading-relaxed text-fg-muted">{sec.subtitle}</p>
                       </div>
                     </div>
-                    <div className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-line-strong bg-fg/[0.04] text-amber-tint sm:flex">
-                      <Icon className="h-5 w-5" aria-hidden="true" />
+                    <div className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-2 text-fg-muted sm:flex">
+                      <Icon className="h-4 w-4" aria-hidden="true" />
                     </div>
                   </div>
 
@@ -264,16 +258,18 @@ export default function ArchitecturePage() {
                     {sec.specs.map((spec) => (
                       <div
                         key={spec.label}
-                        className="min-w-0 rounded-xl border border-line bg-sunken p-4"
+                        className="min-w-0 rounded-lg border border-line bg-sunken p-4"
                       >
-                        <dt className="flex items-center gap-2 font-mono-code text-xs font-bold text-fg">
-                          <Fingerprint
-                            className="h-3.5 w-3.5 shrink-0 text-violet"
-                            aria-hidden="true"
-                          />
-                          <span>{spec.label}</span>
+                        <dt
+                          className={
+                            sec.id === "topology"
+                              ? "font-mono-code text-[13px] font-medium text-fg"
+                              : "text-[13px] font-medium text-fg"
+                          }
+                        >
+                          {spec.label}
                         </dt>
-                        <dd className="mt-2 text-xs leading-relaxed text-fg-muted">{spec.desc}</dd>
+                        <dd className="mt-1.5 text-[13px] leading-relaxed text-fg-muted">{spec.desc}</dd>
                       </div>
                     ))}
                   </dl>
@@ -283,13 +279,12 @@ export default function ArchitecturePage() {
 
             {/* Modern AI SDK 7.1 Structured Output Code Contract */}
             <section aria-labelledby="contract-heading">
-              <h2 id="contract-heading" className="mb-3 font-display text-lg font-bold text-fg">
-                Structured Agent Output Contract (AI SDK 7.1 + Zod 4.6)
+              <h2 id="contract-heading" className="mb-3 text-base font-medium text-fg">
+                Structured agent output contract
               </h2>
               <SqlCodeBlock
                 title="src/server/agents/optimizer.ts · src/server/llm/providers.ts"
-                badge="AI SDK 7.1 · NO DEPRECATED generateObject()"
-                badgeTone="purple"
+                badge="AI SDK 7.1 + Zod 4.6"
                 language="ts"
                 maxHeight="max-h-[460px]"
                 code={ZOD_CONTRACT_SAMPLE}
@@ -297,21 +292,20 @@ export default function ArchitecturePage() {
             </section>
 
             {/* Bottom CTA */}
-            <div className="panel flex flex-wrap items-center justify-between gap-4 p-6">
+            <div className="card flex flex-wrap items-center justify-between gap-4 p-6">
               <div className="min-w-0">
-                <h2 className="font-display text-lg font-bold text-fg">
-                  Ready to watch all 3 deterministic gates execute live?
+                <h2 className="text-base font-medium text-fg">
+                  Watch all three gates run on a real migration.
                 </h2>
-                <p className="mt-1 text-xs leading-relaxed text-fg-muted">
-                  Test the Flash Sale Lock Disaster with 1 click — zero login required.
+                <p className="mt-1 text-[13px] leading-relaxed text-fg-muted">
+                  Runs the flash-sale lock disaster in one click. No login required.
                 </p>
               </div>
               <Link
                 href="/playground?preset=flash-sale-lock&autorun=1"
-                className="primary-cta inline-flex min-h-11 items-center gap-2 px-5 py-3 text-xs"
+                className="primary-cta inline-flex min-h-11 items-center gap-2 px-5 py-2.5 text-sm"
               >
-                <Terminal className="h-4 w-4" aria-hidden="true" />
-                <span>Launch Live Sandbox</span>
+                <span>Launch live sandbox</span>
                 <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
               </Link>
             </div>
