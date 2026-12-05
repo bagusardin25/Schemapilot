@@ -27,13 +27,23 @@ const geistMono = Geist_Mono({
   display: "swap",
 });
 
+const SITE_TITLE = "SchemaPilot | Autonomous PostgreSQL Migration & Workload Guard";
+const SITE_DESCRIPTION =
+  "Deterministic PostgreSQL migration auditor & performance optimizer that proves every fix inside an isolated ephemeral PGlite sandbox with 3 non-LLM verification gates.";
+// Absolute URLs in link previews need the public origin: set NEXT_PUBLIC_SITE_URL, or let Vercel's
+// production domain fill it in.
+const siteUrl =
+  process.env.NEXT_PUBLIC_SITE_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : undefined);
+
 export const metadata: Metadata = {
+  ...(siteUrl ? { metadataBase: new URL(siteUrl) } : {}),
   title: {
-    default: "SchemaPilot | Autonomous PostgreSQL Migration & Workload Guard",
+    default: SITE_TITLE,
     template: "%s | SchemaPilot",
   },
-  description:
-    "Deterministic PostgreSQL migration auditor & performance optimizer that proves every fix inside an isolated ephemeral PGlite sandbox with 3 non-LLM verification gates.",
+  description: SITE_DESCRIPTION,
+  openGraph: { type: "website", siteName: "SchemaPilot", title: SITE_TITLE, description: SITE_DESCRIPTION },
+  twitter: { card: "summary", title: SITE_TITLE, description: SITE_DESCRIPTION },
 };
 
 export const viewport: Viewport = {
