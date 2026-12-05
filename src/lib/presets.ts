@@ -35,7 +35,7 @@ export const PRESET_SCENARIOS: PresetScenario[] = [
     rowsCount: 50_000,
     headlineMetric: headline(flashSaleShowcase),
     description:
-      "Migration adds an unvalidated NOT NULL constraint and non-concurrent index on a 50k-row orders table during flash-sale traffic, triggering ACCESS EXCLUSIVE locks and a full Seq Scan.",
+      "Migration adds a NOT NULL DEFAULT column, a CHECK constraint without NOT VALID and a non-concurrent index on a 50k-row orders table during flash-sale traffic, triggering ACCESS EXCLUSIVE locks and a full Seq Scan.",
     tags: ["ACCESS EXCLUSIVE", "Expand-Contract", "CONCURRENTLY", "50k Rows"],
     samplePrUrl: "https://github.com/acme-commerce/checkout-api/pull/418",
     livePrUrl: `${DEMO_PR_REPO_URL}/pull/1`,

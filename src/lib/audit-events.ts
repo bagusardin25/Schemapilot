@@ -193,7 +193,9 @@ export function eventToTraceEntry(e: AuditStreamEvent, stage: AuditStage): Trace
         status: e.status === "verified" ? "ok" : "rejected",
         message:
           e.status === "verified"
-            ? `VERIFIED PASS in ${e.summary.iterations} iteration(s): ${e.summary.speedupMultiplier}x read speedup, write ${e.summary.writeOverheadPct >= 0 ? "+" : ""}${e.summary.writeOverheadPct}%. Report: ${e.reportUrl}`
+            ? e.summary.speedupMultiplier > 0
+              ? `VERIFIED PASS in ${e.summary.iterations} iteration(s): ${e.summary.speedupMultiplier}x read speedup, write ${e.summary.writeOverheadPct >= 0 ? "+" : ""}${e.summary.writeOverheadPct}%. Report: ${e.reportUrl}`
+              : `VERIFIED PASS in ${e.summary.iterations} iteration(s): lock safety, migrated data and rollback verified; no READ query was benchmarked. Report: ${e.reportUrl}`
             : `PARTIAL PROOF after ${e.summary.iterations} iteration(s) — not every gate passed. Report: ${e.reportUrl}`,
       };
     case "audit_error":

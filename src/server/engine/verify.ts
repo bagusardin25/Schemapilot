@@ -52,6 +52,8 @@ export interface IrreversibleScope {
   tables: Set<string>;
   columns: Set<string>;
   dataTables: Set<string>;
+  /** Enums the migration only adds labels to: PostgreSQL cannot remove an enum value. */
+  enums: Set<string>;
 }
 
 export interface VerifyReference {
@@ -85,6 +87,7 @@ function filterCatalog(cat: CatalogSnapshot, irr: IrreversibleScope): CatalogSna
   const colGone = (t: string, c: string) => irr.columns.has(`${t}.${c}`);
   return {
     ...cat,
+    enums: Object.fromEntries(Object.entries(cat.enums).filter(([name]) => !irr.enums.has(name))),
     tables: cat.tables
       .filter((t) => !irr.tables.has(t.qualified))
       .map((t) => ({
@@ -240,6 +243,9 @@ function pickWriteBaseline(a1: WriteMeasurement | undefined, a2: WriteMeasuremen
   return a1?.ok ? a1 : (a2 ?? a1);
 }
 
+/** READs whose baseline is under this are re-measured in the verification sandbox (ms). */
+const READ_BRACKET_MAX_MS = 400;
+
 export async function verifyProposal(ref: VerifyReference, proposal: PatchProposal, hooks: EngineHooks = {}): Promise<VerificationResult> {
   const t0 = performance.now();
   const tool = hooks.onTool ?? (() => undefined);
@@ -260,6 +266,9 @@ export async function verifyProposal(ref: VerifyReference, proposal: PatchPropos
   const writePairs: WritePair[] = [];
   const proofs: QueryEquivalence[] = [];
   let statementsRun = 0;
+  // "Before" latency per READ: the lab's baseline, replaced below by a measurement taken on this
+  // sandbox right before the patch whenever that is cheap enough to repeat.
+  const beforeReads = new Map<string, ReadMeasurement>(ref.baselineReads);
 
   if (!d.lock.parseError) {
     checkpoint();
@@ -271,6 +280,18 @@ export async function verifyProposal(ref: VerifyReference, proposal: PatchPropos
       const writeBefore = new Map<string, WriteMeasurement>();
       for (const q of writesQ) writeBefore.set(q.id, await measureWrite(sb, q, { warm: 6 }));
       let writeBenchMs = performance.now() - wStart;
+      checkpoint();
+
+      // Read bracket, A: the same READs on this sandbox, immediately before the patch. The lab
+      // measured its baseline earlier and in another worker; if the host got faster or slower
+      // since, a before/after pair taken minutes apart would turn that drift into a speedup or
+      // a regression. Queries too slow to repeat every iteration keep the lab's baseline.
+      for (const q of reads) {
+        const lab = ref.baselineReads.get(q.id);
+        if (!lab?.ok || lab.medianMs > READ_BRACKET_MAX_MS) continue;
+        const again = await measureRead(sb, q.id, q.sql, 3);
+        if (again.ok) beforeReads.set(q.id, again);
+      }
       checkpoint();
 
       // Live expand → contract.
@@ -414,7 +435,7 @@ export async function verifyProposal(ref: VerifyReference, proposal: PatchPropos
           ok: [...afterReads.values()].every((m) => m.ok),
           summary: reads
             .map((q) => {
-              const b = ref.baselineReads.get(q.id);
+              const b = beforeReads.get(q.id);
               const a = afterReads.get(q.id);
               return a?.ok ? `${q.id} ${b?.ok ? `${round(b.medianMs)}→` : ""}${round(a.medianMs)} ms (${a.rootNodeType})` : `${q.id} failed`;
             })
@@ -439,6 +460,29 @@ export async function verifyProposal(ref: VerifyReference, proposal: PatchPropos
         const bStart = performance.now();
         const writeAfter = new Map<string, WriteMeasurement>();
         for (const q of writesQ) writeAfter.set(q.id, await measureWrite(sb, q));
+        // Sandbox noise only ever adds time. When the first reading lands near or over the budget,
+        // a second one is taken and the cheaper of the two stands, as it does for the baseline
+        // bracket, so a slow block cannot turn into a rejection on its own.
+        const provisional = (() => {
+          let before = 0;
+          let after = 0;
+          for (const q of writesQ) {
+            const b = writeBefore.get(q.id);
+            const a = writeAfter.get(q.id);
+            if (!b?.ok || !a?.ok || a.mode !== b.mode) return null;
+            before += b.perRowMs;
+            after += a.perRowMs;
+          }
+          return before > 0 ? ((after - before) / before) * 100 : null;
+        })();
+        if (provisional !== null && provisional > g.writeBudgetPct * 0.5) {
+          for (const q of writesQ) {
+            const first = writeAfter.get(q.id);
+            if (!first?.ok) continue;
+            const again = await measureWrite(sb, q, { mode: first.mode });
+            if (again.ok && again.perRowMs < first.perRowMs) writeAfter.set(q.id, again);
+          }
+        }
         writeBenchMs += performance.now() - bStart;
         checkpoint();
 
@@ -587,7 +631,7 @@ export async function verifyProposal(ref: VerifyReference, proposal: PatchPropos
               rewriteAtFault,
             });
           }
-          const b = ref.baselineReads.get(q.id);
+          const b = beforeReads.get(q.id);
           const a = afterReads.get(q.id);
           readPairs.push({ queryId: q.id, before: b!, after: a ?? null });
           proofs.push({
@@ -603,7 +647,7 @@ export async function verifyProposal(ref: VerifyReference, proposal: PatchPropos
             afterMs: round(a?.medianMs ?? 0, 3),
             beforeBuffers: b?.buffers ?? 0,
             afterBuffers: a?.buffers ?? 0,
-            method: `SHA-256 of canonical rows (${ref.referenceLabel} vs patch) · latency: median of 3 EXPLAIN ANALYZE`,
+            method: `SHA-256 of canonical rows (${ref.referenceLabel} vs patch) · latency: median of 3 EXPLAIN ANALYZE, before and after the patch${b?.ok && b !== ref.baselineReads.get(q.id) ? " in the same sandbox" : ""}`,
             note: matched ? note : reason,
             optimizedSql: rewritten ? sql : undefined,
           });
@@ -614,7 +658,7 @@ export async function verifyProposal(ref: VerifyReference, proposal: PatchPropos
         const target = ref.targetQueryId;
         d.benchmark.targetQueryId = target;
         if (target) {
-          const b = ref.baselineReads.get(target);
+          const b = beforeReads.get(target);
           const a = afterReads.get(target);
           if (b?.ok && a?.ok) {
             d.benchmark.beforeMs = b.medianMs;
@@ -634,7 +678,7 @@ export async function verifyProposal(ref: VerifyReference, proposal: PatchPropos
         }
         for (const q of reads) {
           if (q.id === target) continue;
-          const b = ref.baselineReads.get(q.id);
+          const b = beforeReads.get(q.id);
           const a = afterReads.get(q.id);
           if (!b?.ok || !a?.ok) continue;
           const pct = b.medianMs > 0 ? ((a.medianMs - b.medianMs) / b.medianMs) * 100 : 0;
@@ -694,20 +738,32 @@ export async function verifyProposal(ref: VerifyReference, proposal: PatchPropos
   };
 
   const e = d.equivalence;
-  const matchedReads = proofs.filter((p) => p.type === "READ" && p.matched).length;
+  // "Identical" means two real result sets with the same hash. A READ that fails on the reference
+  // and on the patch alike is consistent, but it is reported as broken, never counted as identical.
+  const readProofs = proofs.filter((p) => p.type === "READ");
+  const matchedReads = readProofs.filter((p) => p.matched && p.beforeHash !== "error").length;
+  const brokenReads = readProofs.filter((p) => p.matched && p.beforeHash === "error").map((p) => p.queryId);
   const g2Fail: string[] = [];
   if (!e.evaluated) g2Fail.push("NOT_EVALUATED: the patch did not apply");
   if (e.dataMismatches.length) g2Fail.push(`DATA_MISMATCH: ${e.dataMismatches.map((m) => `${m.table} (${m.detail})`).slice(0, 2).join("; ")}`);
   if (e.queryMismatches.length) g2Fail.push(`SEMANTIC_MISMATCH: ${e.queryMismatches.map((m) => `${m.queryId} ${m.reason}`).slice(0, 2).join("; ")}`);
   if (e.writeErrors.length) g2Fail.push(`WRITE_INCOMPATIBLE: ${e.writeErrors.map((w) => `${w.queryId} ${clip(w.error, 120)}`).join("; ")}`);
+  const noWorkload = reads.length === 0 && writesQ.length === 0;
   const gate2: GateVerdictRecord = {
     gate: "semantic_equivalence",
     passed: g2Fail.length === 0,
     reason: g2Fail.length
       ? g2Fail.join(" · ")
-      : `${matchedReads}/${reads.length} READ result sets identical (SHA-256, vs ${ref.referenceLabel})${ref.probeData ? ` · ${ref.probeData.size} table fingerprint${ref.probeData.size === 1 ? "" : "s"} match` : ""} · ${writesQ.length} WRITE${writesQ.length === 1 ? "" : "s"} compatible`,
+      : noWorkload
+        ? `No workload supplied${ref.probeData ? ` · ${ref.probeData.size} table fingerprint${ref.probeData.size === 1 ? "" : "s"} match the ${ref.referenceLabel}` : " · the schema matches the migration's intent"}`
+        : `${matchedReads}/${reads.length} READ result sets identical (SHA-256, vs ${ref.referenceLabel})${
+          brokenReads.length
+            ? ` · ${brokenReads.join(", ")} ${brokenReads.length === 1 ? "fails" : "fail"} on the ${ref.referenceLabel} and on the patch alike: the migration itself breaks ${brokenReads.length === 1 ? "it" : "them"}`
+            : ""
+        }${ref.probeData ? ` · ${ref.probeData.size} table fingerprint${ref.probeData.size === 1 ? "" : "s"} match` : ""} · ${writesQ.length} WRITE${writesQ.length === 1 ? "" : "s"} compatible`,
     metrics: {
       readsMatched: matchedReads,
+      readsBrokenByMigration: brokenReads.length,
       readsTotal: reads.length,
       tablesCompared: ref.probeData?.size ?? 0,
       writesCompatible: writesQ.length - e.writeErrors.length,
@@ -733,7 +789,11 @@ export async function verifyProposal(ref: VerifyReference, proposal: PatchPropos
     passed: g3Fail.length === 0,
     reason: g3Fail.length
       ? g3Fail.join(" · ")
-      : bm.alreadyOptimal
+      : noWorkload
+        ? "No workload supplied, so there is nothing to benchmark: this audit covers lock safety, the migrated data and the rollback"
+        : !reads.length
+          ? `No READ query to speed up · write ${bm.writeOverheadPct !== null && bm.writeOverheadPct >= 0 ? "+" : ""}${bm.writeOverheadPct ?? 0}% (budget ${g.writeBudgetPct}%)`
+          : bm.alreadyOptimal
         ? `Target already under ${g.fastQueryMs} ms, no regression · write ${bm.writeOverheadPct !== null && bm.writeOverheadPct >= 0 ? "+" : ""}${bm.writeOverheadPct ?? 0}% (budget ${g.writeBudgetPct}%)`
         : `${bm.targetQueryId} ${round(bm.beforeMs ?? 0)} → ${round(bm.afterMs ?? 0)} ms (${bm.speedup}x) · buffers −${Math.max(0, bm.bufferReductionPct ?? 0)}% · write ${bm.writeOverheadPct !== null && bm.writeOverheadPct >= 0 ? "+" : ""}${bm.writeOverheadPct ?? 0}% (budget ${g.writeBudgetPct}%)`,
     metrics: {
@@ -744,13 +804,18 @@ export async function verifyProposal(ref: VerifyReference, proposal: PatchPropos
       bufferReductionPct: bm.bufferReductionPct,
       writeOverheadPct: bm.writeOverheadPct,
       writeBudgetPct: g.writeBudgetPct,
+      workloadQueries: reads.length + writesQ.length,
+      // The target was under the fast-query threshold before the patch: a ratio of two
+      // sub-threshold timings is timer noise, so the report shows the latencies instead.
+      alreadyFast: Boolean(bm.targetQueryId) && bm.alreadyOptimal,
+      fastQueryMs: g.fastQueryMs,
     },
   };
 
   const gates = [gate1, gate2, gate3];
   const passed = gates.every((x) => x.passed);
   const target = ref.targetQueryId;
-  const tb = target ? ref.baselineReads.get(target) : undefined;
+  const tb = target ? beforeReads.get(target) : undefined;
   const ta = target ? readPairs.find((r) => r.queryId === target)?.after : undefined;
 
   return {

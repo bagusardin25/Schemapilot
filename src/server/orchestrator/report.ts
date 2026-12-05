@@ -93,11 +93,15 @@ export function synthesisFacts(ctx: ReportContext): SynthesisFacts {
   const verified = Boolean(r?.passed);
   const target = r?.targetQueryId ?? ctx.lab.targetQueryId ?? "the target query";
   const s = r?.summary;
+  /** Nothing to benchmark: no workload at all, or one with writes only. */
+  const noWorkload = ctx.lab.workload.length === 0;
+  const noReads = !ctx.lab.workload.some((q) => q.type === "READ");
+  const alreadyFast = !noReads && Boolean(r?.diagnostics.benchmark.alreadyOptimal);
   const values: Record<string, string> = {
-    TARGET_QUERY: target,
-    BEFORE_MS: ms(s?.beforeReadMs ?? 0),
-    AFTER_MS: ms(s?.afterReadMs ?? 0),
-    SPEEDUP: `${s?.speedupMultiplier ?? 0}x`,
+    TARGET_QUERY: noReads ? "no READ query" : target,
+    BEFORE_MS: noReads ? "not measured" : ms(s?.beforeReadMs ?? 0),
+    AFTER_MS: noReads ? "not measured" : ms(s?.afterReadMs ?? 0),
+    SPEEDUP: noReads ? "not measured" : `${s?.speedupMultiplier ?? 0}x`,
     BUFFER_REDUCTION: `${Math.max(0, s?.bufferReductionPct ?? 0)}%`,
     WRITE_OVERHEAD: signed(s?.writeOverheadPct ?? 0),
     WRITE_BUDGET: `${ctx.writeBudgetPct}%`,
@@ -117,24 +121,57 @@ export function synthesisFacts(ctx: ReportContext): SynthesisFacts {
           .join("; ")}`
     ),
     ctx.stopReason ? `Loop stopped early: ${ctx.stopReason}` : "",
+    noWorkload
+      ? "No workload was supplied: nothing was benchmarked, so do not cite a speedup or a latency. The audit covers lock safety, the migrated data and the rollback."
+      : noReads
+        ? "The workload has no READ query: no read speedup was measured, only the write cost."
+        : alreadyFast
+          ? `The target ${target} already ran in ${ms(s?.beforeReadMs ?? 0)} before the migration, so no index was added and no speedup is claimed.`
+          : "",
     chosen?.proposal.optimizedQueries.length ? `Query rewrites: ${chosen.proposal.optimizedQueries.map((q) => `${q.queryId} (${q.note ?? "rewritten"})`).join("; ")}` : "",
     chosen?.proposal.droppedIndexes.length ? `Dropped indexes: ${chosen.proposal.droppedIndexes.map((d) => `${d.name}: ${d.reason}`).join("; ")}` : "",
   ]
     .filter(Boolean)
     .join("\n");
 
-  const hasBackfill = /Phase 2 · BACKFILL/.test(chosen?.proposal.contractSql ?? "");
-  const hasCic = /CONCURRENTLY/i.test(`${chosen?.proposal.expandSql ?? ""}\n${chosen?.proposal.contractSql ?? ""}`);
+  // Rollout steps follow the phases this patch actually has, in the order its scripts run them.
+  const expandSql = chosen?.proposal.expandSql ?? "";
+  const contractSql = chosen?.proposal.contractSql ?? "";
+  const hasBackfill = /Phase 2 · BACKFILL/.test(contractSql);
+  const batchedBackfill = /Phase 2 · BACKFILL: batched/.test(contractSql);
+  const irreversible = chosen?.proposal.irreversible ?? [];
+  const rollbackRestored = r?.gates.find((g) => g.gate === "lock_safety")?.metrics.rollbackRestored === true;
   const steps = [
-    "Run Phase 1 (expand) during normal traffic: every statement waits at most 2 s for its lock (lock_timeout), so retry on timeout instead of queueing traffic.",
-    hasBackfill ? "Run the batched backfill: it commits per batch and only takes row locks; watch replication lag between batches." : "",
-    "Run Phase 3 (validate & contract): VALIDATE CONSTRAINT takes SHARE UPDATE EXCLUSIVE, so reads and writes continue.",
-    hasCic ? "Build indexes with CREATE INDEX CONCURRENTLY outside any transaction block, then confirm pg_index.indisvalid and rebuild any INVALID index." : "",
+    /Phase 1 · EXPAND/.test(expandSql)
+      ? "Run Phase 1 (expand) during normal traffic: every statement waits at most 2 s for its lock (lock_timeout), so retry on timeout instead of queueing traffic."
+      : "",
+    /CREATE (UNIQUE )?INDEX CONCURRENTLY/i.test(expandSql)
+      ? "Let the CREATE INDEX CONCURRENTLY builds finish outside any transaction block, then confirm pg_index.indisvalid and rebuild any INVALID index before going on."
+      : "",
+    hasBackfill
+      ? batchedBackfill
+        ? "Run the batched backfill: it commits per batch and only takes row locks; watch replication lag between batches."
+        : "Run the backfill off-peak: at least one statement is a single transaction (no single integer key to batch on), so watch its row locks and replication lag."
+      : "",
+    /Phase 3 · VALIDATE & CONTRACT/.test(contractSql) ? "Run Phase 3 (validate & contract): VALIDATE CONSTRAINT takes SHARE UPDATE EXCLUSIVE, so reads and writes continue." : "",
+    /-- Swap \d+/.test(contractSql) ? "Run the column swap: one short transaction of instant renames. Deploy application code that works with the new column type first." : "",
+    /CREATE (UNIQUE )?INDEX CONCURRENTLY/i.test(contractSql) ? "Build the remaining indexes (they depend on swapped columns) with CREATE INDEX CONCURRENTLY and confirm pg_index.indisvalid." : "",
     chosen?.proposal.optimizedQueries.length ? "Ship the rewritten queries after the indexes are valid; Gate 2 proved they return identical rows." : "",
-    "Keep rollback.sql at hand: it was executed in the sandbox and restored the baseline schema and data.",
+    irreversible.length ? `Take a backup before the contract phase: rollback.sql cannot restore ${irreversible.join("; ")}.` : "",
+    rollbackRestored
+      ? "Keep rollback.sql at hand: it was executed in the sandbox and restored the baseline schema and data."
+      : "Do not rely on rollback.sql yet: in the sandbox it did not restore the baseline (see Gate 1).",
   ].filter(Boolean);
+  const opening = `The migration as written takes ${found} blocking lock${found === 1 ? "" : "s"}${rules.length ? ` (${rules.join(", ")})` : ""}.`;
+  const passedIn = `The patch passed all three deterministic gates in iteration ${values.ITERATIONS}`;
   const summary = verified
-    ? `The migration as written takes ${found} blocking lock${found === 1 ? "" : "s"}${rules.length ? ` (${rules.join(", ")})` : ""}. The patch passed all three deterministic gates in iteration ${values.ITERATIONS}: on ${values.ROWS} seeded rows ${target} went from ${values.BEFORE_MS} to ${values.AFTER_MS} (${values.SPEEDUP}, ${values.BUFFER_REDUCTION} fewer buffers) with ${values.WRITE_OVERHEAD} per-row write cost (budget ${values.WRITE_BUDGET}), every result set identical by SHA-256, and a tested rollback.`
+    ? noWorkload
+      ? `${opening} ${passedIn} on ${values.ROWS} seeded rows: no blocking lock remains, the migrated data matches the migration as written, and the rollback was executed and restored the baseline. No workload was supplied, so nothing was benchmarked.`
+      : noReads
+        ? `${opening} ${passedIn} on ${values.ROWS} seeded rows: the workload's writes behave the same at ${values.WRITE_OVERHEAD} per-row cost (budget ${values.WRITE_BUDGET}), and the rollback was executed and restored the baseline. The workload has no READ query, so no speedup was measured.`
+        : alreadyFast
+          ? `${opening} ${passedIn}: on ${values.ROWS} seeded rows ${target} already ran in ${values.BEFORE_MS}, so no index was added. Per-row write cost is ${values.WRITE_OVERHEAD} (budget ${values.WRITE_BUDGET}), every result set is identical by SHA-256, and the rollback was tested.`
+          : `${opening} ${passedIn}: on ${values.ROWS} seeded rows ${target} went from ${values.BEFORE_MS} to ${values.AFTER_MS} (${values.SPEEDUP}, ${values.BUFFER_REDUCTION} fewer buffers) with ${values.WRITE_OVERHEAD} per-row write cost (budget ${values.WRITE_BUDGET}), every result set identical by SHA-256, and a tested rollback.`
     : `The migration as written takes ${found} blocking lock${found === 1 ? "" : "s"}${rules.length ? ` (${rules.join(", ")})` : ""}. After ${ctx.iterations.length} iteration${ctx.iterations.length === 1 ? "" : "s"} the best patch passed ${values.GATES_PASSED} of 3 gates (${r?.gates
         .filter((g) => !g.passed)
         .map((g) => `${GATE_NAMES[g.gate]}: ${g.reason ?? "rejected"}`)
@@ -166,7 +203,11 @@ function prReviewMarkdown(ctx: ReportContext, chosen: IterationRun | null, synth
     const proof = r.proofs.find((p) => p.queryId === r.targetQueryId);
     const readProofs = r.proofs.filter((p) => p.type === "READ");
     lines.push("### Proof Metrics", "| Metric | Before | After | Delta |", "| :--- | ---: | ---: | ---: |");
-    lines.push(`| Target read (\`${t}\`) | \`${ms(r.summary.beforeReadMs)}\` | \`${ms(r.summary.afterReadMs)}\` | **${r.summary.speedupMultiplier}x faster** |`);
+    if (r.targetQueryId && r.diagnostics.benchmark.afterMs !== null) {
+      // A ratio of two timings under the fast-query threshold is timer noise: say so instead.
+      const delta = r.diagnostics.benchmark.alreadyOptimal ? "already fast, no regression" : `${r.summary.speedupMultiplier}x faster`;
+      lines.push(`| Target read (\`${t}\`) | \`${ms(r.summary.beforeReadMs)}\` | \`${ms(r.summary.afterReadMs)}\` | **${delta}** |`);
+    }
     if (pair?.after) lines.push(`| Shared buffers (\`${t}\`) | \`${num(pair.before.buffers)} blocks\` | \`${num(pair.after.buffers)} blocks\` | **−${Math.max(0, r.summary.bufferReductionPct)}%** |`);
     for (const w of r.diagnostics.benchmark.perWrite.slice(0, 3)) {
       lines.push(`| Write cost per row (\`${w.queryId}\`) | \`${us(w.beforePerRowMs)}\` | \`${us(w.afterPerRowMs)}\` | **${signed(w.pct)} (budget ${ctx.writeBudgetPct}%)** |`);
@@ -201,6 +242,19 @@ function prReviewMarkdown(ctx: ReportContext, chosen: IterationRun | null, synth
     lines.push("### Indexes from the migration that the patch replaces");
     for (const d of chosen.proposal.droppedIndexes) lines.push(`- \`${d.name}\` — ${d.reason}`);
     lines.push("");
+  }
+
+  // Query rewrites ship with the application, so the comment shows them next to the SQL as written.
+  const oneLine = (sql: string) => sql.replace(/\s+/g, " ").trim();
+  const rewritten = (chosen?.proposal.optimizedQueries ?? [])
+    .map((o) => ({ ...o, original: ctx.lab.workload.find((q) => q.id === o.queryId)?.sql ?? "" }))
+    .filter((o) => o.original && oneLine(o.original) !== oneLine(o.sql));
+  if (rewritten.length) {
+    lines.push("### Query rewrites (Gate 2 proved identical rows)");
+    for (const o of rewritten) {
+      lines.push(`**${o.queryId}**${o.note ? ` — ${o.note}` : ""}`, "");
+      lines.push("```sql", "-- as written", o.original.trim(), "", "-- rewritten", o.sql.trim(), "```", "");
+    }
   }
 
   lines.push("### Rollout");

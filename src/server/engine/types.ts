@@ -24,6 +24,8 @@ export interface ProposedIndex {
   table: string;
   /** Every column the index touches (keys, INCLUDE, predicate). */
   columns: string[];
+  /** Key columns in order when the index is a plain btree (no predicate, no expression key): it can then stand in for a foreign-key index. */
+  plainKeys?: string[];
   /** CREATE INDEX CONCURRENTLY IF NOT EXISTS ... */
   sql: string;
   rollback: string;
