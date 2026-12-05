@@ -9,8 +9,16 @@ import { StatTile } from "@/components/ui/StatTile";
 import { CopyLinkButton } from "@/components/ui/CopyLinkButton";
 import { ExplainTreeDiff } from "@/components/playground/ExplainTreeDiff";
 import { EquivalenceTable } from "@/components/playground/EquivalenceTable";
+import { CopyPrCommentButton } from "./CopyPrCommentButton";
+import { contractPhaseLabel, expandPhaseLabel } from "./patch-sql";
+import { bufferHeadline, readHeadline, writeHeadline } from "./headline";
+import { LoopEvidence } from "./LoopEvidence";
 
-export type ReportSource = "audit" | "showcase" | "local";
+/**
+ * Where the report came from: the server's persistent store ("audit"), a server store that only
+ * lives in memory ("memory"), a recorded preset run ("showcase") or this browser ("local").
+ */
+export type ReportSource = "audit" | "memory" | "showcase" | "local";
 
 const GATE_NAME: Record<GateId, string> = {
   lock_safety: "Lock and rollback",
@@ -18,7 +26,7 @@ const GATE_NAME: Record<GateId, string> = {
   workload_benchmark: "Read and write benchmark",
 };
 
-const signed = (n: number) => `${n >= 0 ? "+" : "−"}${Math.abs(n)}%`;
+const squash = (sql: string) => sql.replace(/\s+/g, " ").trim();
 
 function SectionHeading({ id, index, children }: { id: string; index: string; children: ReactNode }) {
   return (
@@ -37,9 +45,22 @@ export function ReportView({ report, source }: { report: AuditReport; source: Re
   const partial = report.status === "partial";
   const gatesPassed = report.gates ? report.gates.filter((g) => g.passed).length : partial ? 0 : 3;
   const remaining = report.remainingHazards ?? (partial ? undefined : 0);
-  const budget = report.writeBudgetPct;
+  const readFigure = readHeadline(report);
+  const bufferFigure = bufferHeadline(report);
+  const writeFigure = writeHeadline(report);
+  const hasWorkload = report.queryProofs.length > 0;
+  const history = report.iterationHistory ?? [];
+  const rewrites = (report.optimizedQueries ?? []).some((q) => squash(q.optimizedSql) !== squash(q.originalSql));
+  // Mirrors LoopEvidence, which renders nothing for a single clean pass with nothing to show.
+  const hasLoop = history.length > 1 || history.some((h) => !h.passed) || rewrites || (report.droppedIndexes ?? []).length > 0;
+  const section = (() => {
+    let n = 0;
+    return () => String(++n).padStart(2, "0");
+  })();
   const lockGate = report.gates?.find((g) => g.gate === "lock_safety");
   const lockSafe = lockGate ? lockGate.passed : !partial;
+  // Not persisted by the server: the URL cannot be handed to someone else.
+  const ephemeral = source === "local" || source === "memory";
   const rerunHref =
     source !== "showcase" && !PRESET_SCENARIOS.some((p) => p.id === report.presetId)
       ? `/playground?report=${encodeURIComponent(report.id)}&autorun=1`
@@ -70,7 +91,11 @@ export function ReportView({ report, source }: { report: AuditReport; source: Re
           </Link>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <CopyLinkButton label="Copy report link" />
+            {!ephemeral ? (
+              <CopyLinkButton label="Copy report link" />
+            ) : report.prReviewMarkdown ? (
+              <CopyPrCommentButton markdown={report.prReviewMarkdown} />
+            ) : null}
             <Link
               href={rerunHref}
               className="primary-cta group inline-flex min-h-10 items-center gap-2 px-4 py-2 text-[13px]"
@@ -84,12 +109,14 @@ export function ReportView({ report, source }: { report: AuditReport; source: Re
           </div>
         </div>
 
-        {source === "local" && (
+        {ephemeral && (
           <p className="mt-5 flex items-start gap-2.5 rounded-lg border border-line bg-surface-2 px-4 py-3 text-sm text-fg-muted">
             <Info className="mt-0.5 h-4 w-4 shrink-0 text-fg-subtle" aria-hidden="true" />
             <span>
-              This report was saved in this browser when you ran the audit. The link opens it only
-              here; others can re-run the same inputs from the playground.
+              {source === "local"
+                ? "This report was saved in this browser when you ran the audit. The link opens it only here."
+                : "This server keeps reports in memory only. The link works while this instance is running and, after that, only in the browser that ran the audit."}{" "}
+              To share the result, copy the PR comment.
             </span>
           </p>
         )}
@@ -112,6 +139,7 @@ export function ReportView({ report, source }: { report: AuditReport; source: Re
               {report.id}
               {source === "showcase" && " · recorded preset run"}
               {source === "local" && " · saved in this browser"}
+              {source === "memory" && " · in server memory only"}
             </span>
           </div>
 
@@ -139,31 +167,19 @@ export function ReportView({ report, source }: { report: AuditReport; source: Re
           <dl className="mt-8 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <StatTile
               size="lg"
-              tone="ok"
-              label="Read speedup"
-              value={`${report.summary.speedupMultiplier}×`}
-              note={`${report.summary.beforeReadMs} ms → ${report.summary.afterReadMs} ms`}
+              tone={readFigure.measured ? "ok" : "neutral"}
+              label={readFigure.label}
+              value={readFigure.value}
+              note={readFigure.note}
             />
+            <StatTile size="lg" tone="neutral" label={bufferFigure.label} value={bufferFigure.value} note={bufferFigure.note} />
             <StatTile
               size="lg"
-              tone="neutral"
-              label="Buffers touched"
-              value={`−${report.summary.bufferReductionPct}%`}
-              note="Shared buffer blocks"
-            />
-            <StatTile
-              size="lg"
-              tone="amber"
-              label="Write overhead"
-              value={signed(report.summary.writeOverheadPct)}
-              note={
-                budget === undefined
-                  ? "Per-row write cost"
-                  : report.summary.writeOverheadPct <= budget
-                    ? `Within the ${budget}% budget`
-                    : `Over the ${budget}% budget`
-              }
-              noteOk={budget === undefined || report.summary.writeOverheadPct <= budget}
+              tone={writeFigure.measured ? "amber" : "neutral"}
+              label={writeFigure.label}
+              value={writeFigure.value}
+              note={writeFigure.note}
+              noteOk={writeFigure.ok}
             />
             <StatTile
               size="lg"
@@ -201,23 +217,36 @@ export function ReportView({ report, source }: { report: AuditReport; source: Re
           )}
         </header>
 
+        {/* What the closed loop did */}
+        {hasLoop && (
+          <section aria-labelledby="report-loop" className="mt-14">
+            <SectionHeading id="report-loop" index={section()}>
+              How the loop reached this patch
+            </SectionHeading>
+            <LoopEvidence report={report} className="mt-6" />
+          </section>
+        )}
+
         {/* Plans and latency */}
-        <section aria-labelledby="report-explain" className="mt-14">
-          <SectionHeading id="report-explain" index="01">
-            Execution plans and workload latency
-          </SectionHeading>
-          <div className="mt-6">
-            <ExplainTreeDiff
-              beforeTree={report.beforeExplainTree}
-              afterTree={report.afterExplainTree}
-              queryProofs={report.queryProofs}
-            />
-          </div>
-        </section>
+        {hasWorkload && (
+          <section aria-labelledby="report-explain" className="mt-14">
+            <SectionHeading id="report-explain" index={section()}>
+              Execution plans and workload latency
+            </SectionHeading>
+            <div className="mt-6">
+              <ExplainTreeDiff
+                beforeTree={report.beforeExplainTree}
+                afterTree={report.afterExplainTree}
+                queryProofs={report.queryProofs}
+                targetQueryId={report.targetQueryId}
+              />
+            </div>
+          </section>
+        )}
 
         {/* SQL artifacts */}
         <section aria-labelledby="report-sql" className="mt-14">
-          <SectionHeading id="report-sql" index="02">
+          <SectionHeading id="report-sql" index={section()}>
             Zero-downtime patch and rollback
           </SectionHeading>
           <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -228,13 +257,13 @@ export function ReportView({ report, source }: { report: AuditReport; source: Re
               code={report.beforeMigrationSql}
             />
             <SqlCodeBlock
-              title="After · phase 1, expand"
+              title={`After · ${expandPhaseLabel(report.expandMigrationSql)}`}
               badge={lockSafe ? "Verified safe" : "Not verified"}
               badgeTone={lockSafe ? "emerald" : "danger"}
               code={report.expandMigrationSql}
             />
             <SqlCodeBlock
-              title="After · phase 2, validate and contract"
+              title={`After · ${contractPhaseLabel(report.contractMigrationSql)}`}
               badge="Non-blocking"
               code={report.contractMigrationSql}
             />
@@ -248,14 +277,16 @@ export function ReportView({ report, source }: { report: AuditReport; source: Re
         </section>
 
         {/* SHA-256 receipts */}
-        <section aria-labelledby="report-receipt" className="mt-14">
-          <SectionHeading id="report-receipt" index="03">
-            Result-set equivalence receipt
-          </SectionHeading>
-          <div className="mt-6">
-            <EquivalenceTable queryProofs={report.queryProofs} showLatency />
-          </div>
-        </section>
+        {hasWorkload && (
+          <section aria-labelledby="report-receipt" className="mt-14">
+            <SectionHeading id="report-receipt" index={section()}>
+              Result-set equivalence receipt
+            </SectionHeading>
+            <div className="mt-6">
+              <EquivalenceTable queryProofs={report.queryProofs} showLatency />
+            </div>
+          </section>
+        )}
       </div>
     </div>
   );

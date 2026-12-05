@@ -18,6 +18,12 @@ export interface ReportSummaryRow {
 
 export interface ReportStore {
   readonly kind: "sqlite" | "memory";
+  /**
+   * Whether a saved report outlives this server instance, so its link can be handed to someone
+   * else. False for the in-memory map and for a SQLite file on a serverless host, whose disk is
+   * local to one instance and discarded with it.
+   */
+  readonly durable: boolean;
   save(report: AuditReport): void;
   get(id: string): AuditReport | null;
   recent(limit: number): ReportSummaryRow[];
@@ -25,6 +31,7 @@ export interface ReportStore {
 
 class MemoryStore implements ReportStore {
   readonly kind = "memory" as const;
+  readonly durable = false;
   private map = new Map<string, AuditReport>();
   save(report: AuditReport) {
     this.map.set(report.id, report);
@@ -48,6 +55,7 @@ interface SqliteDb {
 
 class SqliteStore implements ReportStore {
   readonly kind = "sqlite" as const;
+  readonly durable = !process.env.VERCEL;
   constructor(private db: SqliteDb) {
     db.exec(`PRAGMA journal_mode = WAL`);
     db.exec(
