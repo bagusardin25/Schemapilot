@@ -67,8 +67,8 @@ export function TabList<T extends string>({
       onKeyDown={handleKeyDown}
       className={cn(
         variant === "segmented"
-          ? "grid auto-cols-fr grid-flow-col gap-1.5 rounded-xl bg-fg/[0.05] p-1"
-          : "flex flex-wrap gap-1.5",
+          ? "grid auto-cols-fr grid-flow-col gap-1 rounded-lg bg-fg/[0.05] p-1"
+          : "flex flex-wrap gap-1",
         className
       )}
     >
@@ -86,13 +86,13 @@ export function TabList<T extends string>({
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(tab.id)}
             className={cn(
-              "inline-flex min-h-10 items-center justify-center gap-1.5 text-center text-xs font-bold leading-tight transition-colors sm:min-h-9",
-              variant === "segmented" ? "rounded-lg px-2.5 py-2" : "rounded-xl px-3 py-2",
+              "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md text-center text-[13px] font-medium leading-tight transition-colors sm:min-h-9",
+              variant === "segmented" ? "px-2.5 py-1.5" : "px-3 py-1.5",
               selected
                 ? variant === "segmented"
-                  ? "bg-brand text-white shadow-sm"
-                  : "bg-brand/15 text-violet ring-1 ring-violet/45 dark:bg-brand/30 dark:text-fg"
-                : "text-fg-subtle hover:bg-fg/[0.06] hover:text-fg"
+                  ? "bg-surface text-fg shadow-raised dark:bg-fg/[0.12] dark:shadow-none"
+                  : "bg-fg/[0.08] text-fg"
+                : "text-fg-muted hover:text-fg"
             )}
           >
             {Icon && <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}

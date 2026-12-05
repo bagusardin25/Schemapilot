@@ -32,12 +32,12 @@ export function CopyLinkButton({
     <button
       type="button"
       onClick={handleCopy}
-      className={cn("btn-secondary min-h-10 px-4 py-2 text-xs", className)}
+      className={cn("btn-secondary min-h-10 px-4 py-2 text-[13px]", className)}
     >
       {state === "copied" ? (
         <Check className="h-3.5 w-3.5 text-ok" aria-hidden="true" />
       ) : (
-        <Link2 className="h-3.5 w-3.5 text-violet" aria-hidden="true" />
+        <Link2 className="h-3.5 w-3.5 text-fg-subtle" aria-hidden="true" />
       )}
       <span>{state === "copied" ? "Link copied" : state === "failed" ? "Copy failed" : label}</span>
       <span className="sr-only" role="status">

@@ -128,7 +128,7 @@ export function Modal({ open, onClose, labelledBy, describedBy, className, child
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) onClose();
           }}
-          className="fixed inset-0 z-[100] flex items-end justify-center bg-scrim backdrop-blur-md sm:items-center sm:p-4"
+          className="fixed inset-0 z-[100] flex items-end justify-center bg-scrim backdrop-blur-sm sm:items-center sm:p-4"
         >
           <motion.div
             ref={panelRef}
@@ -137,12 +137,12 @@ export function Modal({ open, onClose, labelledBy, describedBy, className, child
             aria-labelledby={labelledBy}
             aria-describedby={describedBy}
             tabIndex={-1}
-            initial={{ opacity: 0, scale: 0.94, y: 18 }}
+            initial={{ opacity: 0, scale: 0.98, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 12 }}
-            transition={{ type: "spring", stiffness: 320, damping: 28 }}
+            exit={{ opacity: 0, scale: 0.98, y: 8 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             className={cn(
-              "max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl border border-line-strong bg-overlay text-fg shadow-pop outline-none sm:rounded-3xl",
+              "max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl border border-line-strong bg-overlay text-fg shadow-pop outline-none sm:rounded-xl",
               className
             )}
           >
@@ -168,7 +168,7 @@ export function ModalCloseButton({
       onClick={onClose}
       aria-label="Close dialog"
       className={cn(
-        "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line text-fg-subtle transition hover:bg-fg/10 hover:text-fg",
+        "icon-btn",
         className
       )}
     >
