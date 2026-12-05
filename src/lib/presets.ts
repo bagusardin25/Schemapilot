@@ -20,6 +20,9 @@ function headline(r: AuditReport, focus: "speed" | "locks" = "speed"): string {
     : `${s.beforeReadMs} ms → ${s.afterReadMs} ms · ${s.speedupMultiplier}× faster`;
 }
 
+/** Public repository holding each preset as an open pull request (schema on main, migration + workload in the PR). */
+const DEMO_PR_REPO_URL = "https://github.com/bagusardin25/schemapilot-demo-migrations1";
+
 export const PRESET_SCENARIOS: PresetScenario[] = [
   {
     id: "flash-sale-lock",
@@ -35,6 +38,7 @@ export const PRESET_SCENARIOS: PresetScenario[] = [
       "Migration adds an unvalidated NOT NULL constraint and non-concurrent index on a 50k-row orders table during flash-sale traffic, triggering ACCESS EXCLUSIVE locks and a full Seq Scan.",
     tags: ["ACCESS EXCLUSIVE", "Expand-Contract", "CONCURRENTLY", "50k Rows"],
     samplePrUrl: "https://github.com/acme-commerce/checkout-api/pull/418",
+    livePrUrl: `${DEMO_PR_REPO_URL}/pull/1`,
     schemaSql: `-- Production Checkout Schema (PostgreSQL 16)
 CREATE TABLE customers (
   id BIGSERIAL PRIMARY KEY,
@@ -94,6 +98,7 @@ RETURNING id;`,
       "Correlated subquery and non-sargable DATE(created_at) filter cripple tenant dashboards on 40k events while heavy ingest endpoints require tight write-amplification limits.",
     tags: ["Read/Write Tradeoff", "Query Rewrite", "SHA-256 Proof", "40k Rows"],
     samplePrUrl: "https://github.com/pulsemetrics/core-db/pull/209",
+    livePrUrl: `${DEMO_PR_REPO_URL}/pull/2`,
     schemaSql: `-- Multi-Tenant Telemetry Schema
 CREATE TABLE workspaces (
   id UUID PRIMARY KEY,
@@ -146,6 +151,7 @@ VALUES ('11111111-1111-1111-1111-111111111111', 'api.request', 42, '{"region":"s
       "Direct ALTER COLUMN TYPE INTEGER -> NUMERIC(18,2) forces a full PostgreSQL table rewrite under ACCESS EXCLUSIVE lock, halting settlement ledger writes with zero rollback path.",
     tags: ["Table Rewrite", "3-Phase Expand", "Rollback Verified", "30k Rows"],
     samplePrUrl: "https://github.com/vaultpay/ledger-service/pull/904",
+    livePrUrl: `${DEMO_PR_REPO_URL}/pull/3`,
     schemaSql: `-- Settlement Ledger Schema
 CREATE TABLE ledger_entries (
   id BIGSERIAL PRIMARY KEY,

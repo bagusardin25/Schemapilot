@@ -22,7 +22,7 @@ export function GitHubPrModal({
   onClose: () => void;
   onImported: (result: PrDiffResult) => void;
 }) {
-  const [url, setUrl] = useState(PRESET_SCENARIOS[0].samplePrUrl);
+  const [url, setUrl] = useState(PRESET_SCENARIOS[0].livePrUrl);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Bumped on every submit and on dismiss, so a fetch the user walked away from is dropped.
@@ -119,17 +119,17 @@ export function GitHubPrModal({
           )}
 
           <div>
-            <p className="text-xs text-fg-subtle">Or start from a bundled sample. No GitHub call is made.</p>
+            <p className="text-xs text-fg-subtle">Or try an open pull request from the demo repository.</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {PRESET_SCENARIOS.map((p) => (
                 <button
                   key={p.id}
                   type="button"
-                  aria-pressed={url === p.samplePrUrl}
-                  onClick={() => setUrl(p.samplePrUrl)}
+                  aria-pressed={url === p.livePrUrl}
+                  onClick={() => setUrl(p.livePrUrl)}
                   className={cn(
                     "min-h-9 rounded-lg border px-2.5 py-1.5 text-xs transition-colors",
-                    url === p.samplePrUrl
+                    url === p.livePrUrl
                       ? "border-fg/25 bg-fg/[0.07] text-fg"
                       : "border-line text-fg-muted hover:border-line-strong hover:text-fg"
                   )}

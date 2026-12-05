@@ -194,7 +194,10 @@ export interface PresetScenario {
   schemaSql: string;
   migrationSql: string;
   workloadSql: string;
+  /** Fictional PR the recorded run is filed under; the importer answers it from the bundled SQL. */
   samplePrUrl: string;
+  /** Open pull request with this scenario in the public demo repository; imported from GitHub like any other PR. */
+  livePrUrl: string;
   report: AuditReport;
 }
 
