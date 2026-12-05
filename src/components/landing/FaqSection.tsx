@@ -4,6 +4,7 @@ import { ArrowRight, Plus } from "lucide-react";
 import { PRESET_SCENARIOS } from "@/lib/presets";
 import { formatNum } from "@/lib/utils";
 import { config } from "@/server/config";
+import { CrosshairRow, ScrollReveal } from "./ScrollPrimitives";
 
 // Limits come from the server configuration this deployment was built with.
 const REPORT = PRESET_SCENARIOS[0].report;
@@ -87,9 +88,10 @@ const QUESTIONS: { q: string; a: React.ReactNode }[] = [
 
 export function FaqSection() {
   return (
-    <section id="faq" className="relative scroll-mt-16 py-24 sm:py-28">
+    <section id="faq" className="relative scroll-mt-16 border-t border-line py-24 sm:py-28">
+      <CrosshairRow position="top" />
       <div className="mx-auto grid max-w-7xl grid-cols-1 gap-12 px-4 sm:px-6 lg:grid-cols-12 lg:px-8">
-        <div className="min-w-0 lg:col-span-4">
+        <ScrollReveal className="min-w-0 lg:col-span-4">
           <p className="eyebrow text-fg-subtle">Questions</p>
           <h2 className="display-serif mt-5 text-[clamp(2.1rem,3.6vw,3rem)]">
             What engineers ask first.
@@ -108,25 +110,27 @@ export function FaqSection() {
               aria-hidden="true"
             />
           </Link>
-        </div>
+        </ScrollReveal>
 
         <div className="min-w-0 border-t border-line lg:col-span-8">
-          {QUESTIONS.map((item) => (
-            <details key={item.q} className="faq-item group border-b border-line">
-              <summary className="flex items-start justify-between gap-6 rounded py-5 text-left">
-                <h3 className="text-[17px] font-medium leading-snug tracking-[-0.01em] text-fg">
-                  {item.q}
-                </h3>
-                <Plus
-                  className="faq-icon mt-1 h-4 w-4 shrink-0 text-fg-subtle"
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
-              </summary>
-              <p className="max-w-2xl pb-6 pr-10 text-[15px] leading-[1.7] text-fg-muted">
-                {item.a}
-              </p>
-            </details>
+          {QUESTIONS.map((item, i) => (
+            <ScrollReveal key={item.q} delay={i * 0.045} y={10}>
+              <details className="faq-item group border-b border-line">
+                <summary className="flex items-start justify-between gap-6 rounded py-5 text-left">
+                  <h3 className="text-[17px] font-medium leading-snug tracking-[-0.01em] text-fg">
+                    {item.q}
+                  </h3>
+                  <Plus
+                    className="faq-icon mt-1 h-4 w-4 shrink-0 text-fg-subtle"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                </summary>
+                <p className="max-w-2xl pb-6 pr-10 text-[15px] leading-[1.7] text-fg-muted">
+                  {item.a}
+                </p>
+              </details>
+            </ScrollReveal>
           ))}
         </div>
       </div>

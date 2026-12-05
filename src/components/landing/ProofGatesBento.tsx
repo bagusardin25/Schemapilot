@@ -7,6 +7,7 @@ import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { useGSAP } from "@gsap/react";
 import { ArrowRight, Check } from "lucide-react";
 import { Modal, ModalCloseButton } from "@/components/ui/Modal";
+import { CrosshairRow } from "./ScrollPrimitives";
 import { getPresetById } from "@/lib/presets";
 import type { ExplainPlanNode } from "@/lib/types";
 
@@ -208,6 +209,7 @@ export function ProofGatesBento() {
 
   return (
     <section ref={sectionRef} className="relative border-t border-line py-24 sm:py-28">
+      <CrosshairRow position="top" />
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="grid items-end gap-6 lg:grid-cols-12 lg:gap-12">
           <div className="lg:col-span-7">
@@ -222,8 +224,11 @@ export function ProofGatesBento() {
           </p>
         </div>
 
+        {/* Thin hatched blueprint cap above the ruled 3-column gate matrix */}
+        <div aria-hidden="true" className="blueprint-hatch mt-14 h-2.5 border-t border-line" />
+
         {/* Three ruled columns, one per gate */}
-        <div className="mt-14 grid grid-cols-1 border-y border-line max-lg:divide-y max-lg:divide-line lg:grid-cols-3 lg:divide-x lg:divide-line">
+        <div className="grid grid-cols-1 border-y border-line max-lg:divide-y max-lg:divide-line lg:grid-cols-3 lg:divide-x lg:divide-line">
           {PROOF_GATES.map((item) => (
             <article
               key={item.id}

@@ -1,10 +1,14 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
+import { CrosshairRow, ScrollReveal } from "./ScrollPrimitives";
 
 export function ClosingCta() {
   return (
     <section className="band relative overflow-hidden border-b-0">
-      <div className="mx-auto max-w-3xl px-4 py-24 text-center sm:px-6 sm:py-32">
+      <div aria-hidden="true" className="blueprint-grid-center" />
+      <CrosshairRow position="top" />
+
+      <ScrollReveal className="relative mx-auto max-w-3xl px-4 py-24 text-center sm:px-6 sm:py-32">
         <h2 className="display-serif text-[clamp(2.4rem,5vw,4rem)] leading-[1.04] tracking-[-0.028em]">
           Verify your next migration <em className="italic">before it ships.</em>
         </h2>
@@ -28,7 +32,7 @@ export function ClosingCta() {
           </Link>
         </div>
         <p className="mt-5 text-[13px] text-fg-subtle">No login required. Runs in a guest sandbox.</p>
-      </div>
+      </ScrollReveal>
     </section>
   );
 }

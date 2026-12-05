@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { SchemaPilotMark } from "./SchemaPilotMark";
+import { FooterWordmark } from "./FooterWordmark";
 
 const LINK_CLASS = "text-sm text-fg-muted transition-colors hover:text-fg";
 
@@ -44,7 +45,7 @@ const COLUMNS = [
 
 export function Footer() {
   return (
-    <footer className="relative mt-24 border-t border-line">
+    <footer className="relative mt-24 overflow-hidden border-t border-line">
       <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8 lg:py-16">
         <div className="grid gap-12 lg:grid-cols-12">
           <div className="lg:col-span-4">
@@ -88,6 +89,8 @@ export function Footer() {
           </Link>
         </div>
       </div>
+
+      <FooterWordmark />
     </footer>
   );
 }

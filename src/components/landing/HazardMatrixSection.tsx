@@ -10,6 +10,7 @@ import { ArrowRight, Check, ChevronDown } from "lucide-react";
 import { LOCK_HAZARD_CHIPS, getPresetById } from "@/lib/presets";
 import type { AuditReport, GateId } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { StreamingCode } from "./ScrollPrimitives";
 
 gsap.registerPlugin(useGSAP, ScrollTrigger);
 
@@ -317,8 +318,9 @@ export function HazardMatrixSection() {
   );
 
   return (
-    <section ref={sectionRef} className="relative py-24 sm:py-28">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+    <section ref={sectionRef} className="relative overflow-hidden py-24 sm:py-28">
+      <div aria-hidden="true" className="blueprint-grid-right opacity-70" />
+      <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 items-start gap-14 lg:grid-cols-12 lg:gap-12">
           {/* Heading and failure-class selector */}
           <div className="min-w-0 lg:col-span-5">
@@ -493,9 +495,14 @@ export function HazardMatrixSection() {
                           {active.draft.note}
                         </span>
                       </figcaption>
-                      <pre className="wrap-anywhere mt-2.5 whitespace-pre-wrap rounded-lg border border-line bg-sunken p-4 font-mono-code text-[12.5px] leading-6 text-fg-muted">
-                        <code>{active.draft.sql}</code>
-                      </pre>
+                      <StreamingCode
+                        code={active.draft.sql}
+                        triggerKey={`${active.id}-draft`}
+                        lineDelayMs={42}
+                        showCursor={false}
+                        ariaLabel={active.draft.label}
+                        className="wrap-anywhere mt-2.5 whitespace-pre-wrap rounded-lg border border-line bg-sunken p-4 font-mono-code text-[12.5px] leading-6 text-fg-muted"
+                      />
                     </figure>
 
                     <figure>
@@ -505,9 +512,14 @@ export function HazardMatrixSection() {
                           {active.outcome.note}
                         </span>
                       </figcaption>
-                      <pre className="wrap-anywhere mt-2.5 whitespace-pre-wrap rounded-lg border border-line bg-sunken p-4 font-mono-code text-[12.5px] leading-6 text-fg">
-                        <code>{active.outcome.sql}</code>
-                      </pre>
+                      <StreamingCode
+                        code={active.outcome.sql}
+                        triggerKey={`${active.id}-outcome`}
+                        lineDelayMs={46}
+                        startDelayMs={160}
+                        ariaLabel={active.outcome.label}
+                        className="wrap-anywhere mt-2.5 whitespace-pre-wrap rounded-lg border border-line bg-sunken p-4 font-mono-code text-[12.5px] leading-6 text-fg"
+                      />
                     </figure>
 
                     <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-line pt-4">

@@ -19,6 +19,7 @@ const stagger = (index: number) => ({ "--i": index }) as React.CSSProperties;
 export function HeroSection() {
   return (
     <section className="relative overflow-hidden border-b border-line">
+      <div aria-hidden="true" className="blueprint-grid-top" />
       <div aria-hidden="true" className="hero-wash" />
 
       <div className="relative mx-auto max-w-7xl px-4 pt-14 sm:px-6 sm:pt-20 lg:px-8 lg:pt-24">

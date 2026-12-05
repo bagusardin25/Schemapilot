@@ -6,6 +6,7 @@ import { ArrowRight, Check, Copy } from "lucide-react";
 import { PRESET_SCENARIOS } from "@/lib/presets";
 import { cn, copyText } from "@/lib/utils";
 import { TabList, tabPanelProps } from "@/components/ui/Tabs";
+import { CrosshairRow, ScrollReveal, StreamingCode } from "./ScrollPrimitives";
 
 /**
  * The HTTP side of the product. The three samples mirror src/app/api: the stream form of
@@ -118,8 +119,12 @@ export function WorkflowSection() {
 
   return (
     <section id="api" className="band relative scroll-mt-16 py-24 sm:py-28">
-      <div className="mx-auto grid max-w-7xl grid-cols-1 items-start gap-14 px-4 sm:px-6 lg:grid-cols-12 lg:gap-12 lg:px-8">
-        <div className="min-w-0 lg:col-span-5">
+      <div aria-hidden="true" className="blueprint-grid-right" />
+      <CrosshairRow position="top" />
+      <CrosshairRow position="bottom" />
+
+      <div className="relative mx-auto grid max-w-7xl grid-cols-1 items-start gap-14 px-4 sm:px-6 lg:grid-cols-12 lg:gap-12 lg:px-8">
+        <ScrollReveal className="min-w-0 lg:col-span-5">
           <p className="eyebrow text-fg-subtle">Workflow</p>
           <h2 className="display-serif mt-5 text-[clamp(2.1rem,3.6vw,3rem)]">
             One request in. <br className="hidden sm:inline" />A stream of proof out.
@@ -131,14 +136,16 @@ export function WorkflowSection() {
 
           <ol className="mt-9 border-t border-line">
             {STEPS.map((step, i) => (
-              <li key={step.title} className="flex gap-4 border-b border-line py-5">
-                <span className="w-5 shrink-0 pt-0.5 font-mono-code text-xs text-fg-subtle">
-                  0{i + 1}
-                </span>
-                <div className="min-w-0">
-                  <h3 className="text-[15px] font-medium text-fg">{step.title}</h3>
-                  <p className="mt-1.5 text-sm leading-relaxed text-fg-muted">{step.body}</p>
-                </div>
+              <li key={step.title} className="border-b border-line py-5">
+                <ScrollReveal delay={0.07 * (i + 1)} y={10} className="flex gap-4">
+                  <span className="w-5 shrink-0 pt-0.5 font-mono-code text-xs text-fg-subtle">
+                    0{i + 1}
+                  </span>
+                  <div className="min-w-0">
+                    <h3 className="text-[15px] font-medium text-fg">{step.title}</h3>
+                    <p className="mt-1.5 text-sm leading-relaxed text-fg-muted">{step.body}</p>
+                  </div>
+                </ScrollReveal>
               </li>
             ))}
           </ol>
@@ -153,9 +160,9 @@ export function WorkflowSection() {
               aria-hidden="true"
             />
           </Link>
-        </div>
+        </ScrollReveal>
 
-        <div className="min-w-0 lg:col-span-7">
+        <ScrollReveal delay={0.1} className="min-w-0 lg:col-span-7">
           <div className="window">
             <div className="window-bar justify-between py-1.5">
               <TabList
@@ -187,24 +194,20 @@ export function WorkflowSection() {
                   {copied ? "Sample copied to clipboard" : ""}
                 </span>
               </div>
-              <pre
-                tabIndex={0}
-                aria-label={`${active.label} sample`}
+              <StreamingCode
+                code={active.code}
+                triggerKey={sample}
+                renderLine={renderLine}
+                lineDelayMs={44}
+                ariaLabel={`${active.label} sample`}
                 className="min-h-[19.5rem] overflow-x-auto px-4 py-4 font-mono-code text-[12.5px] leading-[1.75] text-fg"
-              >
-                {active.code.split("\n").map((line, i) => (
-                  <React.Fragment key={i}>
-                    {renderLine(line)}
-                    {"\n"}
-                  </React.Fragment>
-                ))}
-              </pre>
+              />
               <p className={cn("border-t border-line bg-sunken px-4 py-3 text-[13px] leading-relaxed text-fg-muted")}>
                 {active.note}
               </p>
             </div>
           </div>
-        </div>
+        </ScrollReveal>
       </div>
     </section>
   );
