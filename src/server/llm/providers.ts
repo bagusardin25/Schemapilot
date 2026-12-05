@@ -117,23 +117,23 @@ export class LlmAbortedError extends Error {
   }
 }
 
-const KEY_PATTERNS = [/AIza[0-9A-Za-z_\-]{10,}/g, /AQ\.[0-9A-Za-z_\-]{10,}/g, /sk-[0-9A-Za-z_\-]{10,}/g, /(api[_-]?key["'=:\s]+)[^\s"',&]+/gi];
-
-/** Keys brought by recent requests; removed from any text exactly, whatever they look like. */
-const requestKeys = new Set<string>();
-
-function rememberRequestKey(key: string) {
-  requestKeys.add(key);
-  if (requestKeys.size > 200) requestKeys.delete(requestKeys.values().next().value!);
-}
+const KEY_PATTERNS = [
+  /AIza[0-9A-Za-z_\-]{10,}/g,
+  /AQ\.[0-9A-Za-z_\-]{10,}/g,
+  /sk-[0-9A-Za-z_\-]{10,}/g,
+  /gh[pousr]_[0-9A-Za-z_]{20,}/g,
+  /github_pat_[0-9A-Za-z_]{20,}/g,
+  /(api[_-]?key["'=:\s]+)[^\s"',&]+/gi,
+];
 
 /**
- * Removes credentials from text that may reach logs or the UI: every key this server holds or
- * was handed, exactly, and anything else shaped like a provider key.
+ * Removes credentials from text that may reach logs or the UI: every key configured on this
+ * server, and anything shaped like a provider or GitHub token. Visitor BYOK keys are never
+ * persisted in process memory; every accepted BYOK prefix matches KEY_PATTERNS above.
  */
 export function redact(text: string): string {
   let out = text;
-  for (const key of [config.llm.googleApiKey, config.llm.openaiApiKey, config.llm.deepseekApiKey, ...requestKeys]) {
+  for (const key of [config.llm.googleApiKey, config.llm.openaiApiKey, config.llm.deepseekApiKey, config.githubToken]) {
     if (key) out = out.split(key).join("[redacted]");
   }
   for (const re of KEY_PATTERNS) out = out.replace(re, (m, p1) => (typeof p1 === "string" && m.startsWith(p1) ? `${p1}[redacted]` : "[redacted]"));
@@ -196,7 +196,6 @@ export function createLlmContext(opts: { byokKey?: string | null; byokProvider?:
   if (byokKey) {
     const provider = detectByokProvider(byokKey, opts.byokProvider);
     if (!provider) return off;
-    rememberRequestKey(byokKey);
     return { ...base, enabled: true, byok: provider, providers: [providerModels(provider, byokKey)] };
   }
   const providers = configuredProviders().map((name) => providerModels(name, serverKey(name)!));
@@ -293,15 +292,26 @@ type Outage = { scope: "provider" | "model"; cooldownMs: number };
  * a quota or rate limit, or a timeout takes out that model only (quotas are per model, and a
  * slow reasoning model says nothing about the fast one).
  */
+const NON_OUTAGE_ERRORS = /(?:NoObjectGenerated|TypeValidation|JSONParse|Zod)Error/i;
+
 function outageOf(e: unknown): Outage | null {
   const err = rootError(e);
+  const names = `${err.name ?? ""} ${err.cause?.name ?? ""}`;
   const status = err.statusCode ?? err.cause?.statusCode;
-  const text = `${err.name ?? ""} ${err.cause?.name ?? ""} ${err.message ?? ""}`;
-  if (status === 401 || status === 403 || /api key|LoadAPIKey/i.test(text)) return { scope: "provider", cooldownMs: COOLDOWN_MS.auth };
+  // Schema / JSON parse failures mean the model answered with bad structure, not an outage —
+  // even if the quoted output mentions SQL terms such as "lock_timeout" or "api_key".
+  if (!status && NON_OUTAGE_ERRORS.test(names)) return null;
+  const text = `${names} ${err.message ?? ""}`;
+  if (status === 401 || status === 403 || /\b(?:invalid|incorrect|missing)\s+api\s+key\b|LoadAPIKey/i.test(text)) {
+    return { scope: "provider", cooldownMs: COOLDOWN_MS.auth };
+  }
   if (status === 404) return { scope: "model", cooldownMs: COOLDOWN_MS.unknownModel };
   if (status === 429 || /quota|rate.?limit|resource.?exhausted|too many requests/i.test(text)) return { scope: "model", cooldownMs: COOLDOWN_MS.quota };
+  if (status === 408 || status === 504) return { scope: "model", cooldownMs: COOLDOWN_MS.transient };
   if (status && status >= 500) return { scope: "provider", cooldownMs: COOLDOWN_MS.transient };
-  if (/timeout|timed out|abort/i.test(text)) return { scope: "model", cooldownMs: COOLDOWN_MS.transient };
+  if (/(?:Timeout|Abort)Error/i.test(names) || /\b(?:timed out|request timeout|timeout exceeded|aborted due to timeout|ETIMEDOUT|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT)\b/i.test(text)) {
+    return { scope: "model", cooldownMs: COOLDOWN_MS.transient };
+  }
   if (/ECONNREFUSED|ENOTFOUND|ECONNRESET|fetch failed/i.test(text)) return { scope: "provider", cooldownMs: COOLDOWN_MS.transient };
   return null;
 }
@@ -362,6 +372,8 @@ export async function generateStructured<S extends z.ZodType, T = z.infer<S>>(ct
     tried.add(modelKey(ref));
     if (ctx.signal?.aborted) throw new LlmAbortedError();
     const t0 = performance.now();
+    let rawOutput: unknown;
+    let rawUsage: { totalTokens?: number; inputTokens?: number; outputTokens?: number } | undefined;
     try {
       const res = await generateText({
         model: ref.model,
@@ -375,28 +387,8 @@ export async function generateStructured<S extends z.ZodType, T = z.infer<S>>(ct
         abortSignal: ctx.signal,
         ...callSettings(ref),
       });
-      const usage = res.usage;
-      const tokens = usage?.totalTokens ?? (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0);
-      if (Number.isFinite(tokens)) spent += tokens;
-      let output = res.output as T;
-      if (req.accept) {
-        const accepted = await req.accept(res.output as z.infer<S>);
-        if (typeof accepted === "string") {
-          errors.push(`${ref.modelId}: answer rejected (${accepted.slice(0, 200)})`);
-          continue;
-        }
-        output = accepted;
-      }
-      return {
-        output,
-        model: ref.modelId,
-        provider: ref.provider,
-        tokens: spent,
-        latencyMs: Math.round(performance.now() - t0),
-        fallback: errors.length > 0,
-        errors,
-        leadSkipped,
-      };
+      rawOutput = res.output;
+      rawUsage = res.usage;
     } catch (e) {
       if (ctx.signal?.aborted) throw new LlmAbortedError();
       const why = describeError(e);
@@ -408,7 +400,35 @@ export async function generateStructured<S extends z.ZodType, T = z.infer<S>>(ct
         // Only the server's own keys are remembered: a visitor's key says nothing about them.
         if (!ctx.byok) cooldowns.set(target, { until: Date.now() + outage.cooldownMs, why });
       }
+      continue;
     }
+    const tokens = rawUsage?.totalTokens ?? (rawUsage?.inputTokens ?? 0) + (rawUsage?.outputTokens ?? 0);
+    if (Number.isFinite(tokens)) spent += tokens;
+    let output = rawOutput as T;
+    if (req.accept) {
+      try {
+        const accepted = await req.accept(rawOutput as z.infer<S>);
+        if (typeof accepted === "string") {
+          errors.push(`${ref.modelId}: answer rejected (${accepted.slice(0, 200)})`);
+          continue;
+        }
+        output = accepted;
+      } catch (e) {
+        if (ctx.signal?.aborted) throw new LlmAbortedError();
+        errors.push(`${ref.modelId}: answer check failed (${describeError(e)})`);
+        continue;
+      }
+    }
+    return {
+      output,
+      model: ref.modelId,
+      provider: ref.provider,
+      tokens: spent,
+      latencyMs: Math.round(performance.now() - t0),
+      fallback: errors.length > 0,
+      errors,
+      leadSkipped,
+    };
   }
   throw new LlmUnavailableError(leadSkipped ? [`${leadSkipped} (skipped)`, ...errors] : errors, spent);
 }

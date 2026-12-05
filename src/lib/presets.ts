@@ -222,7 +222,11 @@ function typeChangeHazard(r: AuditReport): string | null {
   return null;
 }
 
-const partialIndexDdl = patchStatement(fintechShowcase, /^CREATE\s+(UNIQUE\s+)?INDEX\b[\s\S]*\bWHERE\b/i);
+const fintechIndexDdl =
+  patchStatement(fintechShowcase, /^CREATE\s+(UNIQUE\s+)?INDEX\b[\s\S]*\bWHERE\b/i) ??
+  patchStatement(fintechShowcase, /^CREATE\s+(UNIQUE\s+)?INDEX\b[\s\S]*\bINCLUDE\b/i) ??
+  patchStatement(fintechShowcase, /^CREATE\s+(UNIQUE\s+)?INDEX\b/i);
+const fintechIsPartial = Boolean(fintechIndexDdl && /\bWHERE\b/i.test(fintechIndexDdl));
 const typeChange = typeChangeHazard(fintechShowcase);
 const saasTarget = saasShowcase.queryProofs.find((q) => q.queryId === saasShowcase.targetQueryId);
 
@@ -233,16 +237,17 @@ const saasTarget = saasShowcase.queryProofs.find((q) => q.queryId === saasShowca
  */
 export const BONUS_SCENARIOS = [
   {
-    id: "missing-partial-index",
+    id: fintechIsPartial ? "missing-partial-index" : "covering-index-only-scan",
     mapsToPresetId: "fintech-ledger-migration",
-    title: "Missing Partial Index",
+    title: fintechIsPartial ? "Missing Partial Index" : "Covering Index-Only Scan",
     category: "Index Strategy",
     severity: "HIGH" as const,
     rowsLabel: `${fmtRows(fintechShowcase.rowsSeeded)} rows · Fintech run`,
     metric: querySpeedup(fintechShowcase, "Q1") ?? `${fintechShowcase.summary.speedupMultiplier}×`,
-    evidence: partialIndexDdl,
-    description:
-      "Q1 only reads unsettled ledger rows (settled = FALSE), so an index over every row wastes pages and write cost. The Fintech run shows the advisor narrowing the index to that slice and Gate 3 measuring it.",
+    evidence: fintechIndexDdl,
+    description: fintechIsPartial
+      ? "Q1 only reads unsettled ledger rows (settled = FALSE), so an index over every row wastes pages and write cost. The Fintech run shows the advisor narrowing the index to that slice and Gate 3 measuring it."
+      : "Q1 aggregates unsettled balances by account_id while reading direction and amount. The Fintech run builds a covering composite index with INCLUDE (direction, amount) so PostgreSQL answers the rollup via Index Only Scan instead of a full Seq Scan.",
   },
   {
     id: "non-sargable-date-filter",

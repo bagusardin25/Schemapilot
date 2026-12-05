@@ -91,11 +91,11 @@ The three built-in presets were recorded by the real engine in deterministic mod
 
 | Preset | Read (target query) | Speedup | Write cost (budget +75%) | Lock hazards | Rows seeded | Iterations |
 | --- | --- | --- | --- | --- | --- | --- |
-| E-Commerce Flash Sale Lock Disaster | 5.253 → 0.241 ms | 21.8x | +31.1% | 3 → 0 | 55,000 | 1 |
-| Multi-Tenant SaaS Analytics Bottleneck | 17.917 → 1.695 ms | 10.6x | +46.5% | 4 → 0 | 40,025 | 2 (iteration 1 rejected at +95.6% write) |
-| Fintech Ledger Migration | 1.284 → 0.027 ms | 47.6x | +57.6% | 2 → 0 | 30,000 | 1 |
+| E-Commerce Flash Sale Lock Disaster | 5.404 → 0.228 ms | 23.7x | +36% | 3 → 0 | 55,000 | 1 |
+| Multi-Tenant SaaS Analytics Bottleneck | 19.055 → 1.756 ms | 10.9x | +50.3% | 4 → 0 | 40,025 | 2 (iteration 1 rejected at +83.6% write) |
+| Fintech Ledger Migration | 1.665 → 0.026 ms | 64x | +54.4% | 2 → 0 | 30,000 | 1 |
 
-A full deterministic audit takes about 3.5–6 s on a laptop. Seeding itself takes 168–482 ms.
+A full deterministic audit takes about 3.5–6.1 s on a laptop. Seeding itself takes 170–468 ms.
 
 ## Quick start
 

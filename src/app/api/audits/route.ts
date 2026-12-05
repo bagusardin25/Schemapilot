@@ -102,7 +102,7 @@ export async function POST(req: Request) {
     return apiError(
       400,
       "invalid_byok_key",
-      "The x-byok-key header does not look like a Google Gemini (AIza…), OpenAI (sk-…) or DeepSeek (sk-…) API key for the provider named in x-byok-provider."
+      "The x-byok-key header does not look like a Google Gemini (AIza… or AQ.…), OpenAI (sk-…) or DeepSeek (sk-…) API key for the provider named in x-byok-provider."
     );
   }
 
@@ -177,8 +177,9 @@ export async function POST(req: Request) {
       cancelAudit(run, reason);
     }
   };
+  let budget: ReturnType<typeof setTimeout> | null = null;
   if (config.streamBudgetMs > 0) {
-    const budget = setTimeout(() => stop(`the request reached its ${Math.round(config.streamBudgetMs / 1000)} s limit`), config.streamBudgetMs);
+    budget = setTimeout(() => stop(`the request reached its ${Math.round(config.streamBudgetMs / 1000)} s limit`), config.streamBudgetMs);
     budget.unref?.();
   }
 
@@ -188,6 +189,9 @@ export async function POST(req: Request) {
     prelude: sseNamed("accepted", accepted),
     decorate: (e) => (e.type === "audit_completed" && run.report ? { ...e, report: run.report } : e),
     onAbandon: () => stop("the client disconnected"),
+    onClose: () => {
+      if (budget) clearTimeout(budget);
+    },
   });
   return new Response(stream, { headers: { ...SSE_HEADERS, ...rateLimitHeaders(decision) } });
 }

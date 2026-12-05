@@ -160,7 +160,7 @@ export function ProofMarqueeSection() {
                   <span className="sr-only">: {receipt.title}</span>
                 </Link>
                 <Link
-                  href={`/playground?preset=${receipt.id}`}
+                  href={`/playground?preset=${receipt.id}&autorun=1`}
                   className="group inline-flex min-h-8 items-center gap-1.5 rounded font-medium text-fg"
                 >
                   <span className="link-quiet">Run it live</span>

@@ -171,12 +171,12 @@ export function AgentPipelineDAG({
             <dt className="sr-only">Elapsed</dt>
             <dd className="font-mono-code text-fg-muted">{(elapsedMs / 1000).toFixed(2)} s</dd>
           </div>
-          <div className="hidden items-center gap-1.5 sm:flex">
+          <div className="flex items-center gap-1.5">
             <dt className="sr-only">Model</dt>
             <dd className="font-mono-code text-fg-muted">{activeModel}</dd>
           </div>
           {totalTokens > 0 && (
-            <div className="hidden items-center gap-1.5 sm:flex">
+            <div className="flex items-center gap-1.5">
               <dt className="sr-only">Tokens</dt>
               <dd className="font-mono-code text-fg-muted">{formatNum(totalTokens)} tokens</dd>
             </div>
@@ -316,7 +316,7 @@ export function AgentPipelineDAG({
                   key={entry.id}
                   className={cn("border-l-2 px-4 py-1.5 sm:px-5", TRACE_RULE[entry.status])}
                 >
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                     <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
                       <TraceGlyph status={entry.status} />
                     </span>
@@ -325,6 +325,12 @@ export function AgentPipelineDAG({
                       {entry.agent}
                       {entry.tool && <span className="text-fg-subtle"> · {entry.tool}</span>}
                     </span>
+                    {entry.model && entry.model !== "deterministic-engine" && (
+                      <span className="shrink-0 rounded border border-line bg-surface px-1.5 py-0.5 font-mono-code text-[10.5px] text-fg-subtle">
+                        {entry.model}
+                        {entry.tokens ? ` · ${formatNum(entry.tokens)} tok` : ""}
+                      </span>
+                    )}
                     {entry.durationMs !== undefined && (
                       <span className="ml-auto shrink-0 font-mono-code text-[11px] text-fg-subtle">
                         {entry.durationMs} ms

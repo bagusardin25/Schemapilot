@@ -254,7 +254,7 @@ export async function executeAudit(
       checkpoint();
       stage("verifying");
       const v0 = performance.now();
-      const result = await lab.verify(proposal, { onTool: tool(`Gates · Iter ${k}`), checkpoint });
+      const result = await lab.verify(proposal, { onTool: tool(`Gates · Iter ${k}`), checkpoint, signal });
       iterations.push({ proposal, result, durationMs: performance.now() - v0 });
       for (const g of result.gates) run.emit({ type: "gate_verdict", iteration: k, gate: g.gate, passed: g.passed, metrics: g.metrics, reason: g.reason });
       run.emit({ type: "telemetry", iteration: k });

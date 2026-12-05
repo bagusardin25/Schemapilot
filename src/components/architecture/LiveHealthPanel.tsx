@@ -158,7 +158,7 @@ export function LiveHealthPanel() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <Activity className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden="true" />
-          <h2 id="live-health-heading" className="text-[15px] font-medium text-fg">
+          <h2 id="live-health-heading" className="scroll-mt-24 text-[15px] font-medium text-fg">
             Live system status
           </h2>
           <span

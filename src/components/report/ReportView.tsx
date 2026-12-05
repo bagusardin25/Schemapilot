@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { ArrowLeft, ArrowRight, Check, Info, ShieldAlert, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, Info, ShieldAlert, X } from "lucide-react";
 import { PRESET_SCENARIOS } from "@/lib/presets";
 import type { AuditReport, GateId } from "@/lib/types";
 import { formatNum } from "@/lib/utils";
@@ -91,11 +91,8 @@ export function ReportView({ report, source }: { report: AuditReport; source: Re
           </Link>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {!ephemeral ? (
-              <CopyLinkButton label="Copy report link" />
-            ) : report.prReviewMarkdown ? (
-              <CopyPrCommentButton markdown={report.prReviewMarkdown} />
-            ) : null}
+            {!ephemeral && <CopyLinkButton label="Copy report link" />}
+            {report.prReviewMarkdown && <CopyPrCommentButton markdown={report.prReviewMarkdown} />}
             <Link
               href={rerunHref}
               className="primary-cta group inline-flex min-h-10 items-center gap-2 px-4 py-2 text-[13px]"
@@ -157,6 +154,11 @@ export function ReportView({ report, source }: { report: AuditReport; source: Re
             </li>
             <li>{iterations}</li>
             <li>{engine}</li>
+            {report.totalTokens > 0 && (
+              <li>
+                <span className="font-mono-code text-fg-muted">{formatNum(report.totalTokens)}</span> tokens
+              </li>
+            )}
             <li>
               <span className="font-mono-code text-fg-muted">{(report.totalDurationMs / 1000).toFixed(2)} s</span>{" "}
               total
@@ -183,11 +185,11 @@ export function ReportView({ report, source }: { report: AuditReport; source: Re
             />
             <StatTile
               size="lg"
-              tone={remaining === 0 ? "neutral" : "bad"}
+              tone={lockSafe && remaining === 0 ? "neutral" : "bad"}
               label="Blocking locks"
-              value={`${report.summary.locksEliminated} → ${remaining ?? "?"}`}
-              note={remaining === 0 ? "Rollback verified" : "Blocking hazards remain"}
-              noteOk={remaining === 0}
+              value={`${remaining !== undefined ? report.summary.locksEliminated + remaining : report.summary.locksEliminated} → ${remaining ?? "?"}`}
+              note={lockSafe ? "Rollback verified" : remaining === 0 ? "Gate 1 rejected" : "Blocking hazards remain"}
+              noteOk={lockSafe && remaining === 0}
             />
           </dl>
 
@@ -249,6 +251,27 @@ export function ReportView({ report, source }: { report: AuditReport; source: Re
           <SectionHeading id="report-sql" index={section()}>
             Zero-downtime patch and rollback
           </SectionHeading>
+          {report.lockHazards.length > 0 && (
+            <ul className="mt-6 space-y-2">
+              {report.lockHazards.map((hazard) => (
+                <li key={hazard.id} className="tone-bad rounded-lg border border-line bg-surface p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="tone-text inline-flex items-center gap-1.5 font-mono-code text-xs font-medium">
+                      <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                      {hazard.lockMode} lock{hazard.rule ? ` · ${hazard.rule}` : ""}
+                    </span>
+                    <span className="badge tinted capitalize">{hazard.severity}</span>
+                  </div>
+                  <p className="wrap-anywhere mt-1.5 font-mono-code text-xs text-fg">{hazard.statement}</p>
+                  <p className="mt-1.5 text-xs leading-relaxed text-fg-muted">{hazard.impact}</p>
+                  {hazard.evidence && (
+                    <p className="mt-1.5 font-mono-code text-[11px] leading-relaxed text-fg-subtle">Evidence: {hazard.evidence}</p>
+                  )}
+                  <p className="mt-1.5 text-xs leading-relaxed text-ok">Fix: {hazard.remediation}</p>
+                </li>
+              ))}
+            </ul>
+          )}
           <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
             <SqlCodeBlock
               title="Before · migration as written"

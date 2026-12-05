@@ -132,6 +132,8 @@ test("a workload query that only works after the migration is accepted", async (
   assert.equal(error, null);
   assert.ok(report);
   assert.equal(gatesOf(report).find((g) => g.gate === "semantic_equivalence")?.passed, true, gateReasons(report));
+  assert.doesNotMatch(gatesOf(report).find((g) => g.gate === "workload_benchmark")?.reason ?? "", /already under/i);
+  assert.doesNotMatch(report.executiveSummary ?? "", /already ran in 0 ms/i);
 });
 
 test("a migration with no workload still gets a lock-safety audit with a tested rollback", async () => {
