@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { generateStructured, LlmAbortedError, LlmUnavailableError, redact, type LlmContext, type Tier } from "../llm/providers";
+import { generateStructured, LlmAbortedError, LlmUnavailableError, redact, type AgentRole, type LlmContext, type Tier } from "../llm/providers";
 
 /** What one agent call produced, and who produced it. */
 export interface AgentRun<T> {
@@ -9,23 +9,40 @@ export interface AgentRun<T> {
   model: string;
   tokens: number;
   latencyMs: number;
-  /** The primary model failed (a fallback model or the deterministic engine answered). */
+  /** The lead model did not answer (a backup model or the deterministic engine did). */
   fallback: boolean;
   /** Why the fallback happened, sanitized. */
   note?: string;
+  /** The lead model was not asked because it is known to be down (quota, bad key, …), with why. */
+  leadSkipped?: string;
 }
 
 export const DETERMINISTIC = "deterministic-engine";
 
+export interface AgentSpec<S extends z.ZodType> {
+  /** The agent asking: decides which provider leads the call. */
+  role: AgentRole;
+  tier: Tier;
+  /** Hands the call to the next provider(s) in the ring: iteration − 1 on a retry. */
+  rotation?: number;
+  schema: S;
+  name: string;
+  description?: string;
+  instructions: string;
+  prompt: string;
+  maxOutputTokens?: number;
+}
+
 /**
  * Runs an LLM step with schema validation, a semantic acceptance check and a deterministic
  * fallback. `accept` returns the value to use, or a string explaining why the output is
- * rejected (the deterministic answer is used instead).
+ * rejected. A rejected or failed answer is handed to the next provider; the deterministic
+ * answer is used only when every configured provider has had its turn.
  */
 export async function agentCall<S extends z.ZodType, T>(
   ctx: LlmContext,
-  spec: { tier: Tier; schema: S; name: string; description?: string; instructions: string; prompt: string; maxOutputTokens?: number },
-  accept: (out: z.infer<S>) => T | string,
+  spec: AgentSpec<S>,
+  accept: (out: z.infer<S>) => T | string | Promise<T | string>,
   deterministic: () => T
 ): Promise<AgentRun<T>> {
   const t0 = performance.now();
@@ -33,32 +50,30 @@ export async function agentCall<S extends z.ZodType, T>(
     return { value: deterministic(), author: "deterministic", model: DETERMINISTIC, tokens: 0, latencyMs: Math.round(performance.now() - t0), fallback: false };
   }
   try {
-    const res = await generateStructured(ctx, spec);
-    const accepted = accept(res.output);
-    if (typeof accepted === "string") {
-      return {
-        value: deterministic(),
-        author: "deterministic",
-        model: DETERMINISTIC,
-        tokens: res.tokens,
-        latencyMs: Math.round(performance.now() - t0),
-        fallback: true,
-        note: `${res.model} output rejected: ${accepted}`,
-      };
-    }
+    const res = await generateStructured<S, T>(ctx, { ...spec, accept });
     return {
-      value: accepted,
+      value: res.output,
       author: "llm",
       model: res.model,
       tokens: res.tokens,
       latencyMs: res.latencyMs,
       fallback: res.fallback,
       note: res.errors.length ? res.errors.join(" | ") : undefined,
+      leadSkipped: res.leadSkipped,
     };
   } catch (e) {
     if (e instanceof LlmAbortedError) throw e;
-    const note = e instanceof LlmUnavailableError ? e.errors.join(" | ") || e.message : redact((e as Error).message ?? String(e));
-    return { value: deterministic(), author: "deterministic", model: DETERMINISTIC, tokens: 0, latencyMs: Math.round(performance.now() - t0), fallback: true, note: note.slice(0, 400) };
+    const unavailable = e instanceof LlmUnavailableError;
+    const note = unavailable ? e.errors.join(" | ") || e.message : redact((e as Error).message ?? String(e));
+    return {
+      value: deterministic(),
+      author: "deterministic",
+      model: DETERMINISTIC,
+      tokens: unavailable ? e.tokens : 0,
+      latencyMs: Math.round(performance.now() - t0),
+      fallback: true,
+      note: note.slice(0, 600),
+    };
   }
 }
 

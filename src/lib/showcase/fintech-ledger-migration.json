@@ -2,20 +2,20 @@
  "id": "rpt-fintech-ledger-03",
  "presetId": "fintech-ledger-migration",
  "title": "Fintech Ledger Unsafe Column Migration",
- "createdAt": "2026-12-04T23:39:17.347Z",
+ "createdAt": "2026-12-05T12:35:29.816Z",
  "rowsSeeded": 30000,
  "iterations": 1,
  "maxIterations": 3,
  "primaryModel": "deterministic-engine",
  "fallbackTriggered": false,
- "totalDurationMs": 3543,
+ "totalDurationMs": 3488,
  "totalTokens": 0,
  "summary": {
-  "beforeReadMs": 1.284,
-  "afterReadMs": 0.027,
-  "speedupMultiplier": 47.6,
-  "bufferReductionPct": 98.8,
-  "writeOverheadPct": 57.6,
+  "beforeReadMs": 1.665,
+  "afterReadMs": 0.026,
+  "speedupMultiplier": 64,
+  "bufferReductionPct": 99,
+  "writeOverheadPct": 54.4,
   "locksEliminated": 2,
   "allGatesPassed": true
  },
@@ -28,7 +28,7 @@
    "impact": "Changing amount from integer to numeric(18,2) rewrites every row and rebuilds every index of ledger_entries under ACCESS EXCLUSIVE: the table is unavailable for reads and writes until it finishes. This table is on the workload's hot path.",
    "remediation": "Expand/contract: add a numeric(18,2) shadow column, sync it with a trigger, backfill in batches, validate, then swap column names in a short transaction with lock_timeout.",
    "rule": "COLUMN_TYPE_REWRITE",
-   "evidence": "27 ms in the sandbox on 30,000 rows; table rewrite observed (relfilenode changed: ledger_entries)"
+   "evidence": "28 ms in the sandbox on 30,000 rows; table rewrite observed (relfilenode changed: ledger_entries)"
   },
   {
    "id": "lh-2",
@@ -38,27 +38,27 @@
    "impact": "Adding CHECK chk_ledger_nonzero scans every row of ledger_entries while ACCESS EXCLUSIVE is held: all reads and writes on ledger_entries wait for the validation. This table is on the workload's hot path.",
    "remediation": "ADD CONSTRAINT ... NOT VALID (instant metadata change), then VALIDATE CONSTRAINT in a separate statement (SHARE UPDATE EXCLUSIVE — reads and writes continue).",
    "rule": "CONSTRAINT_VALIDATES_INLINE",
-   "evidence": "3.53 ms in the sandbox on 30,000 rows"
+   "evidence": "4.38 ms in the sandbox on 30,000 rows"
   }
  ],
  "beforeMigrationSql": "-- DANGEROUS PR #904: Full Table Rewrite Under ACCESS EXCLUSIVE Lock!\nALTER TABLE ledger_entries\n  ALTER COLUMN amount TYPE NUMERIC(18,2) USING (amount::NUMERIC / 100.0);\n\nALTER TABLE ledger_entries\n  ADD CONSTRAINT chk_ledger_nonzero CHECK (amount <> 0);",
  "expandMigrationSql": "-- Phase 1 · EXPAND: instant, metadata-only changes; each waits at most 2s for its lock\nSET lock_timeout = '2s';\n\nALTER TABLE ledger_entries ADD COLUMN IF NOT EXISTS amount_new NUMERIC(18,2);\n\nCREATE OR REPLACE FUNCTION sp_sync_ledger_entries_amount_fn() RETURNS trigger LANGUAGE plpgsql AS $$\nBEGIN\n  NEW.amount_new := (NEW.amount::NUMERIC / 100.0);\n  RETURN NEW;\nEND\n$$;\n\nCREATE TRIGGER sp_sync_ledger_entries_amount_trg BEFORE INSERT OR UPDATE OF amount ON ledger_entries FOR EACH ROW EXECUTE FUNCTION sp_sync_ledger_entries_amount_fn();\n\nALTER TABLE ledger_entries ADD CONSTRAINT sp_ledger_entries_amount_new_not_null CHECK (amount_new IS NOT NULL) NOT VALID;\n\nALTER TABLE ledger_entries ADD CONSTRAINT chk_ledger_nonzero CHECK (amount_new <> 0) NOT VALID;\n\nRESET lock_timeout;",
- "contractMigrationSql": "-- Phase 2 · BACKFILL: batched, row locks only\nDO $$\nDECLARE\n  lo bigint;\n  hi bigint;\nBEGIN\n  SELECT min(id), max(id) INTO lo, hi FROM ledger_entries;\n  WHILE lo <= hi LOOP\n    UPDATE ledger_entries SET amount_new = (amount::NUMERIC / 100.0)\n     WHERE id >= lo AND id < lo + 5000 AND (amount_new IS NULL AND amount IS NOT NULL);\n    COMMIT;\n    lo := lo + 5000;\n  END LOOP;\nEND $$;\n\n-- Phase 3 · VALIDATE & CONTRACT: VALIDATE takes SHARE UPDATE EXCLUSIVE (reads/writes continue)\nSET lock_timeout = '2s';\n\nALTER TABLE ledger_entries VALIDATE CONSTRAINT sp_ledger_entries_amount_new_not_null;\n\nALTER TABLE ledger_entries VALIDATE CONSTRAINT chk_ledger_nonzero;\n\nRESET lock_timeout;\n\n-- Swap 1: instant rename in one short transaction\nBEGIN;\n\nSET LOCAL lock_timeout = '2s';\n\nALTER TABLE ledger_entries ALTER COLUMN amount_new SET NOT NULL;\n\nALTER TABLE ledger_entries DROP CONSTRAINT sp_ledger_entries_amount_new_not_null;\n\nDROP TRIGGER sp_sync_ledger_entries_amount_trg ON ledger_entries;\n\nDROP FUNCTION sp_sync_ledger_entries_amount_fn();\n\nALTER TABLE ledger_entries ALTER COLUMN amount DROP NOT NULL;\n\nALTER TABLE ledger_entries RENAME COLUMN amount TO amount_old;\n\nALTER TABLE ledger_entries RENAME COLUMN amount_new TO amount;\n\nCOMMIT;\n\n-- Index builds that depend on swapped columns\n-- Advisor: Q1: equality on account_id; partial WHERE settled = false (10.3% of rows); INCLUDE direction, amount for index-only scans\nCREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ledger_entries_account_id_partial ON ledger_entries (account_id) INCLUDE (direction, amount) WHERE settled = FALSE;\n\n-- Refresh planner statistics\nANALYZE ledger_entries;",
- "rollbackSql": "-- Drop new indexes first (CONCURRENTLY, outside transactions)\nDROP INDEX CONCURRENTLY IF EXISTS idx_ledger_entries_account_id_partial;\n\n-- Revert schema changes (instant metadata operations)\nSET lock_timeout = '2s';\n\nALTER TABLE ledger_entries DROP CONSTRAINT IF EXISTS chk_ledger_nonzero;\n\nRESET lock_timeout;\n\n-- Swap back to the original column (original values were never modified)\nSET lock_timeout = '2s';\n\nALTER TABLE ledger_entries ADD CONSTRAINT sp_rb_ledger_entries_amount_not_null CHECK (amount_old IS NOT NULL) NOT VALID;\n\nALTER TABLE ledger_entries VALIDATE CONSTRAINT sp_rb_ledger_entries_amount_not_null;\n\nRESET lock_timeout;\n\nBEGIN;\n\nSET LOCAL lock_timeout = '2s';\n\nALTER TABLE ledger_entries RENAME COLUMN amount TO amount_new;\n\nALTER TABLE ledger_entries RENAME COLUMN amount_old TO amount;\n\nALTER TABLE ledger_entries ALTER COLUMN amount SET NOT NULL;\n\nALTER TABLE ledger_entries DROP CONSTRAINT sp_rb_ledger_entries_amount_not_null;\n\nALTER TABLE ledger_entries DROP COLUMN amount_new;\n\nCOMMIT;",
+ "contractMigrationSql": "-- Phase 2 · BACKFILL: batched, row locks only\nDO $$\nDECLARE\n  lo bigint;\n  hi bigint;\nBEGIN\n  SELECT min(id), max(id) INTO lo, hi FROM ledger_entries;\n  WHILE lo <= hi LOOP\n    UPDATE ledger_entries SET amount_new = (amount::NUMERIC / 100.0)\n     WHERE id >= lo AND id < lo + 5000 AND (amount_new IS NULL AND amount IS NOT NULL);\n    COMMIT;\n    lo := lo + 5000;\n  END LOOP;\nEND $$;\n\n-- Phase 3 · VALIDATE & CONTRACT: VALIDATE takes SHARE UPDATE EXCLUSIVE (reads/writes continue)\nSET lock_timeout = '2s';\n\nALTER TABLE ledger_entries VALIDATE CONSTRAINT sp_ledger_entries_amount_new_not_null;\n\nALTER TABLE ledger_entries VALIDATE CONSTRAINT chk_ledger_nonzero;\n\nRESET lock_timeout;\n\n-- Swap 1: instant rename in one short transaction\nBEGIN;\n\nSET LOCAL lock_timeout = '2s';\n\nALTER TABLE ledger_entries ALTER COLUMN amount_new SET NOT NULL;\n\nALTER TABLE ledger_entries DROP CONSTRAINT sp_ledger_entries_amount_new_not_null;\n\nDROP TRIGGER sp_sync_ledger_entries_amount_trg ON ledger_entries;\n\nDROP FUNCTION sp_sync_ledger_entries_amount_fn();\n\nALTER TABLE ledger_entries ALTER COLUMN amount DROP NOT NULL;\n\nALTER TABLE ledger_entries RENAME COLUMN amount TO amount_old;\n\nALTER TABLE ledger_entries RENAME COLUMN amount_new TO amount;\n\nCOMMIT;\n\n-- Index builds that depend on swapped columns\n-- Advisor: Q1: equality on account_id; partial WHERE settled = false (10.3% of rows); INCLUDE direction, amount for index-only scans · non-partial variant keyed on settled\nCREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ledger_entries_account_id_settled ON ledger_entries (account_id, settled) INCLUDE (direction, amount);\n\n-- Refresh planner statistics\nANALYZE ledger_entries;",
+ "rollbackSql": "-- Drop new indexes first (CONCURRENTLY, outside transactions)\nDROP INDEX CONCURRENTLY IF EXISTS idx_ledger_entries_account_id_settled;\n\n-- Revert schema changes (instant metadata operations)\nSET lock_timeout = '2s';\n\nALTER TABLE ledger_entries DROP CONSTRAINT IF EXISTS chk_ledger_nonzero;\n\nRESET lock_timeout;\n\n-- Swap back to the original column (original values were never modified)\nSET lock_timeout = '2s';\n\nALTER TABLE ledger_entries ADD CONSTRAINT sp_rb_ledger_entries_amount_not_null CHECK (amount_old IS NOT NULL) NOT VALID;\n\nALTER TABLE ledger_entries VALIDATE CONSTRAINT sp_rb_ledger_entries_amount_not_null;\n\nRESET lock_timeout;\n\nBEGIN;\n\nSET LOCAL lock_timeout = '2s';\n\nALTER TABLE ledger_entries RENAME COLUMN amount TO amount_new;\n\nALTER TABLE ledger_entries RENAME COLUMN amount_old TO amount;\n\nALTER TABLE ledger_entries ALTER COLUMN amount SET NOT NULL;\n\nALTER TABLE ledger_entries DROP CONSTRAINT sp_rb_ledger_entries_amount_not_null;\n\nALTER TABLE ledger_entries DROP COLUMN amount_new;\n\nCOMMIT;",
  "beforeExplainTree": {
   "nodeType": "GroupAggregate",
-  "actualTimeMs": 1.271,
+  "actualTimeMs": 1.643,
   "actualRows": 1,
-  "sharedHitBlocks": 250,
+  "sharedHitBlocks": 313,
   "sharedReadBlocks": 0,
   "severity": "danger",
   "children": [
    {
     "nodeType": "Seq Scan",
     "relation": "ledger_entries",
-    "actualTimeMs": 1.263,
+    "actualTimeMs": 1.633,
     "actualRows": 3,
-    "sharedHitBlocks": 250,
+    "sharedHitBlocks": 313,
     "sharedReadBlocks": 0,
     "filter": "Filter: ((NOT settled) AND (account_id = 1042)) · Rows Removed by Filter: 29997",
     "severity": "danger"
@@ -67,7 +67,7 @@
  },
  "afterExplainTree": {
   "nodeType": "GroupAggregate",
-  "actualTimeMs": 0.015,
+  "actualTimeMs": 0.014,
   "actualRows": 1,
   "sharedHitBlocks": 3,
   "sharedReadBlocks": 0,
@@ -76,12 +76,12 @@
    {
     "nodeType": "Index Only Scan",
     "relation": "ledger_entries",
-    "indexName": "idx_ledger_entries_account_id_partial",
+    "indexName": "idx_ledger_entries_account_id_settled",
     "actualTimeMs": 0.008,
     "actualRows": 3,
     "sharedHitBlocks": 3,
     "sharedReadBlocks": 0,
-    "filter": "Index Cond: (account_id = 1042) · Heap Fetches: 0",
+    "filter": "Index Cond: ((account_id = 1042) AND (settled = false)) · Heap Fetches: 0",
     "severity": "optimal"
    }
   ]
@@ -97,7 +97,7 @@
    "afterHash": "b9aae7d641c1123ec6dcdcb29fd9332c7eb45e687495d6270d47a4af139f7652",
    "matched": true,
    "beforeMs": 0.0021,
-   "afterMs": 0.0033,
+   "afterMs": 0.0032,
    "beforeBuffers": 4,
    "afterBuffers": 6.1,
    "method": "write receipt: success + affected rows (SHA-256) · latency: per-row executor cost of a 500-row batched replay (mean of the fastest 3 of 9), bracketed before / after / after-rollback in the same sandbox"
@@ -111,39 +111,39 @@
    "beforeHash": "b789e1287c32fac7996fd3fa6315a34c6ea489a1e9102f300c4905ca7707a364",
    "afterHash": "b789e1287c32fac7996fd3fa6315a34c6ea489a1e9102f300c4905ca7707a364",
    "matched": true,
-   "beforeMs": 1.284,
-   "afterMs": 0.027,
-   "beforeBuffers": 250,
+   "beforeMs": 1.665,
+   "afterMs": 0.026,
+   "beforeBuffers": 313,
    "afterBuffers": 3,
-   "method": "SHA-256 of canonical rows (migration as written vs patch) · latency: median of 3 EXPLAIN ANALYZE"
+   "method": "SHA-256 of canonical rows (migration as written vs patch) · latency: median of 3 EXPLAIN ANALYZE, before and after the patch in the same sandbox"
   }
  ],
- "prReviewMarkdown": "## SchemaPilot Verified Audit — PR #904\n\n> **Status:** VERIFIED PASS (all 3 deterministic gates passed in iteration 1)\n> **Sandbox:** Ephemeral PostgreSQL (`PGlite`) · **30,000 seeded rows** · deterministic engine (no LLM)\n\nThe migration as written takes 2 blocking locks (COLUMN_TYPE_REWRITE, CONSTRAINT_VALIDATES_INLINE). The patch passed all three deterministic gates in iteration 1: on 30,000 seeded rows Q1 went from 1.28 ms to 0.03 ms (47.6x, 98.8% fewer buffers) with +57.6% per-row write cost (budget 75%), every result set identical by SHA-256, and a tested rollback.\n\n### Proof Metrics\n| Metric | Before | After | Delta |\n| :--- | ---: | ---: | ---: |\n| Target read (`Q1`) | `1.28 ms` | `0.03 ms` | **47.6x faster** |\n| Shared buffers (`Q1`) | `250 blocks` | `3 blocks` | **−98.8%** |\n| Write cost per row (`W1`) | `2.1 µs` | `3.3 µs` | **+57.6% (budget 75%)** |\n| Result set SHA-256 (`Q1`) | `b789e1287c…` | `b789e1287c…` | **1/1 READ sets identical** |\n| Blocking lock hazards | `2` | `0` | **zero-downtime safe** |\n\n### Gates (iteration 1)\n- ✅ **Gate 1 · Lock & Rollback** — 0 blocking hazards · expand → contract → rollback executed live (24 statements, no table rewrite) · rollback restored the baseline schema and data\n- ✅ **Gate 2 · SHA-256 Equivalence** — 1/1 READ result sets identical (SHA-256, vs migration as written) · 1 table fingerprint match · 1 WRITE compatible\n- ✅ **Gate 3 · Read/Write Benchmark** — Q1 1.28 → 0.03 ms (47.6x) · buffers −98.8% · write +57.6% (budget 75%)\n\n### Lock hazards in the migration as written\n- **COLUMN_TYPE_REWRITE** (critical, blocking) — `ALTER TABLE ledger_entries ALTER COLUMN amount TYPE NUMERIC(18,2) USING (amount::NUMERIC / 100.0)` → Expand/contract: add a numeric(18,2) shadow column, sync it with a trigger, backfill in batches, validate, then swap column names in a short transaction with lock_timeout.\n- **CONSTRAINT_VALIDATES_INLINE** (critical, blocking) — `ALTER TABLE ledger_entries ADD CONSTRAINT chk_ledger_nonzero CHECK (amount <> 0)` → ADD CONSTRAINT ... NOT VALID (instant metadata change), then VALIDATE CONSTRAINT in a separate statement (SHARE UPDATE EXCLUSIVE — reads and writes continue).\n\n### Rollout\n1. Run Phase 1 (expand) during normal traffic: every statement waits at most 2 s for its lock (lock_timeout), so retry on timeout instead of queueing traffic.\n2. Run the batched backfill: it commits per batch and only takes row locks; watch replication lag between batches.\n3. Run Phase 3 (validate & contract): VALIDATE CONSTRAINT takes SHARE UPDATE EXCLUSIVE, so reads and writes continue.\n4. Build indexes with CREATE INDEX CONCURRENTLY outside any transaction block, then confirm pg_index.indisvalid and rebuild any INVALID index.\n5. Keep rollback.sql at hand: it was executed in the sandbox and restored the baseline schema and data.\n\n<details><summary>Patch SQL (expand · contract · rollback)</summary>\n\n```sql\n-- EXPAND\n-- Phase 1 · EXPAND: instant, metadata-only changes; each waits at most 2s for its lock\nSET lock_timeout = '2s';\n\nALTER TABLE ledger_entries ADD COLUMN IF NOT EXISTS amount_new NUMERIC(18,2);\n\nCREATE OR REPLACE FUNCTION sp_sync_ledger_entries_amount_fn() RETURNS trigger LANGUAGE plpgsql AS $$\nBEGIN\n  NEW.amount_new := (NEW.amount::NUMERIC / 100.0);\n  RETURN NEW;\nEND\n$$;\n\nCREATE TRIGGER sp_sync_ledger_entries_amount_trg BEFORE INSERT OR UPDATE OF amount ON ledger_entries FOR EACH ROW EXECUTE FUNCTION sp_sync_ledger_entries_amount_fn();\n\nALTER TABLE ledger_entries ADD CONSTRAINT sp_ledger_entries_amount_new_not_null CHECK (amount_new IS NOT NULL) NOT VALID;\n\nALTER TABLE ledger_entries ADD CONSTRAINT chk_ledger_nonzero CHECK (amount_new <> 0) NOT VALID;\n\nRESET lock_timeout;\n\n-- CONTRACT\n-- Phase 2 · BACKFILL: batched, row locks only\nDO $$\nDECLARE\n  lo bigint;\n  hi bigint;\nBEGIN\n  SELECT min(id), max(id) INTO lo, hi FROM ledger_entries;\n  WHILE lo <= hi LOOP\n    UPDATE ledger_entries SET amount_new = (amount::NUMERIC / 100.0)\n     WHERE id >= lo AND id < lo + 5000 AND (amount_new IS NULL AND amount IS NOT NULL);\n    COMMIT;\n    lo := lo + 5000;\n  END LOOP;\nEND $$;\n\n-- Phase 3 · VALIDATE & CONTRACT: VALIDATE takes SHARE UPDATE EXCLUSIVE (reads/writes continue)\nSET lock_timeout = '2s';\n\nALTER TABLE ledger_entries VALIDATE CONSTRAINT sp_ledger_entries_amount_new_not_null;\n\nALTER TABLE ledger_entries VALIDATE CONSTRAINT chk_ledger_nonzero;\n\nRESET lock_timeout;\n\n-- Swap 1: instant rename in one short transaction\nBEGIN;\n\nSET LOCAL lock_timeout = '2s';\n\nALTER TABLE ledger_entries ALTER COLUMN amount_new SET NOT NULL;\n\nALTER TABLE ledger_entries DROP CONSTRAINT sp_ledger_entries_amount_new_not_null;\n\nDROP TRIGGER sp_sync_ledger_entries_amount_trg ON ledger_entries;\n\nDROP FUNCTION sp_sync_ledger_entries_amount_fn();\n\nALTER TABLE ledger_entries ALTER COLUMN amount DROP NOT NULL;\n\nALTER TABLE ledger_entries RENAME COLUMN amount TO amount_old;\n\nALTER TABLE ledger_entries RENAME COLUMN amount_new TO amount;\n\nCOMMIT;\n\n-- Index builds that depend on swapped columns\n-- Advisor: Q1: equality on account_id; partial WHERE settled = false (10.3% of rows); INCLUDE direction, amount for index-only scans\nCREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ledger_entries_account_id_partial ON ledger_entries (account_id) INCLUDE (direction, amount) WHERE settled = FALSE;\n\n-- Refresh planner statistics\nANALYZE ledger_entries;\n```\n\n```sql\n-- ROLLBACK\n-- Drop new indexes first (CONCURRENTLY, outside transactions)\nDROP INDEX CONCURRENTLY IF EXISTS idx_ledger_entries_account_id_partial;\n\n-- Revert schema changes (instant metadata operations)\nSET lock_timeout = '2s';\n\nALTER TABLE ledger_entries DROP CONSTRAINT IF EXISTS chk_ledger_nonzero;\n\nRESET lock_timeout;\n\n-- Swap back to the original column (original values were never modified)\nSET lock_timeout = '2s';\n\nALTER TABLE ledger_entries ADD CONSTRAINT sp_rb_ledger_entries_amount_not_null CHECK (amount_old IS NOT NULL) NOT VALID;\n\nALTER TABLE ledger_entries VALIDATE CONSTRAINT sp_rb_ledger_entries_amount_not_null;\n\nRESET lock_timeout;\n\nBEGIN;\n\nSET LOCAL lock_timeout = '2s';\n\nALTER TABLE ledger_entries RENAME COLUMN amount TO amount_new;\n\nALTER TABLE ledger_entries RENAME COLUMN amount_old TO amount;\n\nALTER TABLE ledger_entries ALTER COLUMN amount SET NOT NULL;\n\nALTER TABLE ledger_entries DROP CONSTRAINT sp_rb_ledger_entries_amount_not_null;\n\nALTER TABLE ledger_entries DROP COLUMN amount_new;\n\nCOMMIT;\n```\n\n</details>\n\n_Generated by SchemaPilot. Every number above was measured in an ephemeral PostgreSQL sandbox; none was written by a language model._",
+ "prReviewMarkdown": "## SchemaPilot Verified Audit — PR #904\n\n> **Status:** VERIFIED PASS (all 3 deterministic gates passed in iteration 1)\n> **Sandbox:** Ephemeral PostgreSQL (`PGlite`) · **30,000 seeded rows** · deterministic engine (no LLM)\n\nThe migration as written takes 2 blocking locks (COLUMN_TYPE_REWRITE, CONSTRAINT_VALIDATES_INLINE). The patch passed all three deterministic gates in iteration 1: on 30,000 seeded rows Q1 went from 1.67 ms to 0.03 ms (64x, 99% fewer buffers) with +54.4% per-row write cost (budget 75%), every result set identical by SHA-256, and a tested rollback.\n\n### Proof Metrics\n| Metric | Before | After | Delta |\n| :--- | ---: | ---: | ---: |\n| Target read (`Q1`) | `1.67 ms` | `0.03 ms` | **64x faster** |\n| Shared buffers (`Q1`) | `313 blocks` | `3 blocks` | **−99%** |\n| Write cost per row (`W1`) | `2.1 µs` | `3.2 µs` | **+54.4% (budget 75%)** |\n| Result set SHA-256 (`Q1`) | `b789e1287c…` | `b789e1287c…` | **1/1 READ sets identical** |\n| Blocking lock hazards | `2` | `0` | **zero-downtime safe** |\n\n### Gates (iteration 1)\n- ✅ **Gate 1 · Lock & Rollback** — 0 blocking hazards · expand → contract → rollback executed live (24 statements, no table rewrite) · rollback restored the baseline schema and data\n- ✅ **Gate 2 · SHA-256 Equivalence** — 1/1 READ result sets identical (SHA-256, vs migration as written) · 1 table fingerprint match · 1 WRITE compatible\n- ✅ **Gate 3 · Read/Write Benchmark** — Q1 1.67 → 0.03 ms (64x) · buffers −99% · write +54.4% (budget 75%)\n\n### Lock hazards in the migration as written\n- **COLUMN_TYPE_REWRITE** (critical, blocking) — `ALTER TABLE ledger_entries ALTER COLUMN amount TYPE NUMERIC(18,2) USING (amount::NUMERIC / 100.0)` → Expand/contract: add a numeric(18,2) shadow column, sync it with a trigger, backfill in batches, validate, then swap column names in a short transaction with lock_timeout.\n- **CONSTRAINT_VALIDATES_INLINE** (critical, blocking) — `ALTER TABLE ledger_entries ADD CONSTRAINT chk_ledger_nonzero CHECK (amount <> 0)` → ADD CONSTRAINT ... NOT VALID (instant metadata change), then VALIDATE CONSTRAINT in a separate statement (SHARE UPDATE EXCLUSIVE — reads and writes continue).\n\n### Rollout\n1. Run Phase 1 (expand) during normal traffic: every statement waits at most 2 s for its lock (lock_timeout), so retry on timeout instead of queueing traffic.\n2. Run the batched backfill: it commits per batch and only takes row locks; watch replication lag between batches.\n3. Run Phase 3 (validate & contract): VALIDATE CONSTRAINT takes SHARE UPDATE EXCLUSIVE, so reads and writes continue.\n4. Run the column swap: one short transaction of instant renames. Deploy application code that works with the new column type first.\n5. Build the remaining indexes (they depend on swapped columns) with CREATE INDEX CONCURRENTLY and confirm pg_index.indisvalid.\n6. Keep rollback.sql at hand: it was executed in the sandbox and restored the baseline schema and data.\n\n<details><summary>Patch SQL (expand · contract · rollback)</summary>\n\n```sql\n-- EXPAND\n-- Phase 1 · EXPAND: instant, metadata-only changes; each waits at most 2s for its lock\nSET lock_timeout = '2s';\n\nALTER TABLE ledger_entries ADD COLUMN IF NOT EXISTS amount_new NUMERIC(18,2);\n\nCREATE OR REPLACE FUNCTION sp_sync_ledger_entries_amount_fn() RETURNS trigger LANGUAGE plpgsql AS $$\nBEGIN\n  NEW.amount_new := (NEW.amount::NUMERIC / 100.0);\n  RETURN NEW;\nEND\n$$;\n\nCREATE TRIGGER sp_sync_ledger_entries_amount_trg BEFORE INSERT OR UPDATE OF amount ON ledger_entries FOR EACH ROW EXECUTE FUNCTION sp_sync_ledger_entries_amount_fn();\n\nALTER TABLE ledger_entries ADD CONSTRAINT sp_ledger_entries_amount_new_not_null CHECK (amount_new IS NOT NULL) NOT VALID;\n\nALTER TABLE ledger_entries ADD CONSTRAINT chk_ledger_nonzero CHECK (amount_new <> 0) NOT VALID;\n\nRESET lock_timeout;\n\n-- CONTRACT\n-- Phase 2 · BACKFILL: batched, row locks only\nDO $$\nDECLARE\n  lo bigint;\n  hi bigint;\nBEGIN\n  SELECT min(id), max(id) INTO lo, hi FROM ledger_entries;\n  WHILE lo <= hi LOOP\n    UPDATE ledger_entries SET amount_new = (amount::NUMERIC / 100.0)\n     WHERE id >= lo AND id < lo + 5000 AND (amount_new IS NULL AND amount IS NOT NULL);\n    COMMIT;\n    lo := lo + 5000;\n  END LOOP;\nEND $$;\n\n-- Phase 3 · VALIDATE & CONTRACT: VALIDATE takes SHARE UPDATE EXCLUSIVE (reads/writes continue)\nSET lock_timeout = '2s';\n\nALTER TABLE ledger_entries VALIDATE CONSTRAINT sp_ledger_entries_amount_new_not_null;\n\nALTER TABLE ledger_entries VALIDATE CONSTRAINT chk_ledger_nonzero;\n\nRESET lock_timeout;\n\n-- Swap 1: instant rename in one short transaction\nBEGIN;\n\nSET LOCAL lock_timeout = '2s';\n\nALTER TABLE ledger_entries ALTER COLUMN amount_new SET NOT NULL;\n\nALTER TABLE ledger_entries DROP CONSTRAINT sp_ledger_entries_amount_new_not_null;\n\nDROP TRIGGER sp_sync_ledger_entries_amount_trg ON ledger_entries;\n\nDROP FUNCTION sp_sync_ledger_entries_amount_fn();\n\nALTER TABLE ledger_entries ALTER COLUMN amount DROP NOT NULL;\n\nALTER TABLE ledger_entries RENAME COLUMN amount TO amount_old;\n\nALTER TABLE ledger_entries RENAME COLUMN amount_new TO amount;\n\nCOMMIT;\n\n-- Index builds that depend on swapped columns\n-- Advisor: Q1: equality on account_id; partial WHERE settled = false (10.3% of rows); INCLUDE direction, amount for index-only scans · non-partial variant keyed on settled\nCREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ledger_entries_account_id_settled ON ledger_entries (account_id, settled) INCLUDE (direction, amount);\n\n-- Refresh planner statistics\nANALYZE ledger_entries;\n```\n\n```sql\n-- ROLLBACK\n-- Drop new indexes first (CONCURRENTLY, outside transactions)\nDROP INDEX CONCURRENTLY IF EXISTS idx_ledger_entries_account_id_settled;\n\n-- Revert schema changes (instant metadata operations)\nSET lock_timeout = '2s';\n\nALTER TABLE ledger_entries DROP CONSTRAINT IF EXISTS chk_ledger_nonzero;\n\nRESET lock_timeout;\n\n-- Swap back to the original column (original values were never modified)\nSET lock_timeout = '2s';\n\nALTER TABLE ledger_entries ADD CONSTRAINT sp_rb_ledger_entries_amount_not_null CHECK (amount_old IS NOT NULL) NOT VALID;\n\nALTER TABLE ledger_entries VALIDATE CONSTRAINT sp_rb_ledger_entries_amount_not_null;\n\nRESET lock_timeout;\n\nBEGIN;\n\nSET LOCAL lock_timeout = '2s';\n\nALTER TABLE ledger_entries RENAME COLUMN amount TO amount_new;\n\nALTER TABLE ledger_entries RENAME COLUMN amount_old TO amount;\n\nALTER TABLE ledger_entries ALTER COLUMN amount SET NOT NULL;\n\nALTER TABLE ledger_entries DROP CONSTRAINT sp_rb_ledger_entries_amount_not_null;\n\nALTER TABLE ledger_entries DROP COLUMN amount_new;\n\nCOMMIT;\n```\n\n</details>\n\n_Generated by SchemaPilot. Every number above was measured in an ephemeral PostgreSQL sandbox; none was written by a language model._",
  "traceLogs": [
   {
    "id": "ev-4",
-   "timestamp": "00:01.34",
+   "timestamp": "00:01.28",
    "stage": "profiling",
    "agent": "ProfilerAgent",
    "tool": "schema_introspect",
-   "durationMs": 24,
+   "durationMs": 18,
    "status": "ok",
    "message": "Schema applied: 1 table, 0 foreign keys, 1 existing index",
    "detail": "ledger_entries(id bigint, account_id bigint, direction text, amount integer, settled boolean, created_at timestamp with time zone)"
   },
   {
    "id": "ev-5",
-   "timestamp": "00:01.35",
+   "timestamp": "00:01.30",
    "stage": "profiling",
    "agent": "ProfilerAgent",
    "tool": "migration_probe",
-   "durationMs": 12,
+   "durationMs": 13,
    "status": "ok",
    "message": "Migration dry-run on the empty schema: 2 statements, 2 schema changes (rolled back)"
   },
   {
    "id": "ev-6",
-   "timestamp": "00:01.36",
+   "timestamp": "00:01.30",
    "stage": "profiling",
    "agent": "ProfilerAgent",
    "model": "deterministic-engine",
@@ -153,83 +153,83 @@
   },
   {
    "id": "ev-10",
-   "timestamp": "00:01.56",
+   "timestamp": "00:01.51",
    "stage": "seeding",
    "agent": "SeederAgent",
    "tool": "pglite_exec",
-   "durationMs": 203,
+   "durationMs": 207,
    "status": "ok",
-   "message": "Seeded 30,000 rows across 1 table in 168 ms with generate_series (deterministic generator), then VACUUM ANALYZE",
+   "message": "Seeded 30,000 rows across 1 table in 170 ms with generate_series (deterministic generator), then VACUUM ANALYZE",
    "detail": "ledger_entries 30,000 rows — account_id: ids 1–1,200 (covers 1042); direction: credit 58.3% · debit 41.7%; amount: 100–100,000 (skewed low); settled: false 10% (filtered value kept selective)"
   },
   {
    "id": "ev-14",
-   "timestamp": "00:01.61",
+   "timestamp": "00:01.56",
    "stage": "baseline",
    "agent": "BenchmarkEngine",
    "tool": "pglite_explain",
-   "durationMs": 55,
+   "durationMs": 52,
    "status": "ok",
-   "message": "Baseline on 30,000 rows: Q1 1.28 ms (GroupAggregate) · W1 2.1 µs/row · target Q1",
+   "message": "Baseline on 30,000 rows: Q1 1.32 ms (GroupAggregate) · W1 2.2 µs/row · target Q1",
    "detail": "Q1: GroupAggregate ← Seq Scan on ledger_entries · 250 buffers"
   },
   {
    "id": "ev-15",
-   "timestamp": "00:02.07",
+   "timestamp": "00:02.03",
    "stage": "baseline",
    "agent": "BenchmarkEngine",
    "tool": "pglite_exec",
-   "durationMs": 460,
+   "durationMs": 474,
    "status": "ok",
    "message": "Snapshot of the seeded baseline (6.2 MB): every candidate patch is verified in a fresh sandbox restored from it"
   },
   {
    "id": "ev-16",
-   "timestamp": "00:02.15",
+   "timestamp": "00:02.11",
    "stage": "baseline",
    "agent": "BenchmarkEngine",
    "tool": "pglite_explain",
-   "durationMs": 62,
+   "durationMs": 67,
    "status": "ok",
-   "message": "What-if idx_ledger_entries_account_id_partial: Q1 1.28 → 0.03 ms via idx_ledger_entries_account_id_partial · rolled back",
+   "message": "What-if idx_ledger_entries_account_id_partial: Q1 1.32 → 0.02 ms via idx_ledger_entries_account_id_partial · rolled back",
    "detail": "CREATE INDEX idx_ledger_entries_account_id_partial ON ledger_entries (account_id) INCLUDE (direction, amount) WHERE settled = FALSE"
   },
   {
    "id": "ev-17",
-   "timestamp": "00:02.20",
+   "timestamp": "00:02.16",
    "stage": "baseline",
    "agent": "BenchmarkEngine",
    "tool": "pglite_explain",
    "durationMs": 44,
    "status": "ok",
-   "message": "What-if idx_ledger_entries_account_id_settled: Q1 1.28 → 0.03 ms via idx_ledger_entries_account_id_settled · rolled back",
+   "message": "What-if idx_ledger_entries_account_id_settled: Q1 1.32 → 0.03 ms via idx_ledger_entries_account_id_settled · rolled back",
    "detail": "CREATE INDEX idx_ledger_entries_account_id_settled ON ledger_entries (account_id, settled) INCLUDE (direction, amount)"
   },
   {
    "id": "ev-18",
-   "timestamp": "00:02.22",
+   "timestamp": "00:02.19",
    "stage": "baseline",
    "agent": "BenchmarkEngine",
    "tool": "write_benchmark",
-   "durationMs": 28,
+   "durationMs": 29,
    "status": "ok",
-   "message": "What-if write cost per row: idx_ledger_entries_account_id_partial +46.4% · idx_ledger_entries_account_id_settled +56.1%",
+   "message": "What-if write cost per row: idx_ledger_entries_account_id_partial +60.7% · idx_ledger_entries_account_id_settled +50.9%",
    "detail": "Each candidate set is built inside a transaction and the workload's writes are replayed (batched, inside savepoints) before ROLLBACK; the baseline is the cheaper of the measurements taken before and after the what-if phase."
   },
   {
    "id": "ev-21",
-   "timestamp": "00:02.26",
+   "timestamp": "00:02.22",
    "stage": "lock_audit",
    "agent": "LockAuditorAgent",
    "tool": "migration_probe",
-   "durationMs": 33,
+   "durationMs": 37,
    "status": "ok",
-   "message": "Replayed the migration as written on 30,000 rows: 2 statements in 33 ms · table rewrite observed on ledger_entries",
-   "detail": "27ms [rewrite]  ALTER TABLE ledger_entries ALTER COLUMN amount TYPE NUMERIC(18,2) USING (amount::NUMERIC / 100.0)\n4ms  ALTER TABLE ledger_entries ADD CONSTRAINT chk_ledger_nonzero CHECK (amount <> 0)"
+   "message": "Replayed the migration as written on 30,000 rows: 2 statements in 37 ms · table rewrite observed on ledger_entries",
+   "detail": "28ms [rewrite]  ALTER TABLE ledger_entries ALTER COLUMN amount TYPE NUMERIC(18,2) USING (amount::NUMERIC / 100.0)\n4ms  ALTER TABLE ledger_entries ADD CONSTRAINT chk_ledger_nonzero CHECK (amount <> 0)"
   },
   {
    "id": "ev-22",
-   "timestamp": "00:02.30",
+   "timestamp": "00:02.27",
    "stage": "lock_audit",
    "agent": "LockAuditorAgent",
    "tool": "ast_lock_scan",
@@ -239,7 +239,7 @@
   },
   {
    "id": "ev-23",
-   "timestamp": "00:02.30",
+   "timestamp": "00:02.27",
    "stage": "lock_audit",
    "agent": "LockAuditorAgent",
    "model": "deterministic-engine",
@@ -249,39 +249,39 @@
   },
   {
    "id": "ev-27",
-   "timestamp": "00:02.30",
+   "timestamp": "00:02.27",
    "stage": "optimizing",
    "agent": "OptimizerAgent",
    "model": "deterministic-engine",
    "status": "info",
-   "message": "Iteration 1: Zero-downtime rewrite + advisor index · 1 index (idx_ledger_entries_account_id_partial)",
-   "detail": "advisor index idx_ledger_entries_account_id_partial measured 1.28 → 0.03 ms on Q1 (Q1: equality on account_id; partial WHERE settled = false (10.3% of rows); INCLUDE direction, amount for index-only scans, what-if write cost +46.4% per row).\nLock safety: ledger_entries.amount: integer → numeric(18,2) done as expand/backfill/contract — shadow column amount_new kept in sync by trigger sp_sync_ledger_entries_amount_trg, batched backfill, then an instant rename swap; the original values stay in amount_old for a lossless rollback."
+   "message": "Iteration 1: Zero-downtime rewrite + advisor index · 1 index (idx_ledger_entries_account_id_settled)",
+   "detail": "advisor index idx_ledger_entries_account_id_settled measured 1.32 → 0.03 ms on Q1 (Q1: equality on account_id; partial WHERE settled = false (10.3% of rows); INCLUDE direction, amount for index-only scans · non-partial variant keyed on settled, what-if write cost +50.9% per row).\nLock safety: ledger_entries.amount: integer → numeric(18,2) done as expand/backfill/contract — shadow column amount_new kept in sync by trigger sp_sync_ledger_entries_amount_trg, batched backfill, then an instant rename swap; the original values stay in amount_old for a lossless rollback."
   },
   {
    "id": "ev-29",
-   "timestamp": "00:03.12",
+   "timestamp": "00:03.07",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "pglite_exec",
-   "durationMs": 35,
+   "durationMs": 36,
    "status": "ok",
-   "message": "expand applied: 7 statements in 35 ms",
-   "detail": "0ms  SET lock_timeout = '2s'\n5ms  ALTER TABLE ledger_entries ADD COLUMN IF NOT EXISTS amount_new NUMERIC(18,2)\n13ms  CREATE OR REPLACE FUNCTION sp_sync_ledger_entries_amount_fn() RETURNS trigger LANGUAGE pl…\n1ms  CREATE TRIGGER sp_sync_ledger_entries_amount_trg BEFORE INSERT OR UPDATE OF amount ON led…\n4ms  ALTER TABLE ledger_entries ADD CONSTRAINT sp_ledger_entries_amount_new_not_null CHECK (am…\n1ms  ALTER TABLE ledger_entries ADD CONSTRAINT chk_ledger_nonzero CHECK (amount_new <> 0) NOT …\n0ms  RESET lock_timeout"
+   "message": "expand applied: 7 statements in 36 ms",
+   "detail": "0ms  SET lock_timeout = '2s'\n4ms  ALTER TABLE ledger_entries ADD COLUMN IF NOT EXISTS amount_new NUMERIC(18,2)\n15ms  CREATE OR REPLACE FUNCTION sp_sync_ledger_entries_amount_fn() RETURNS trigger LANGUAGE pl…\n1ms  CREATE TRIGGER sp_sync_ledger_entries_amount_trg BEFORE INSERT OR UPDATE OF amount ON led…\n4ms  ALTER TABLE ledger_entries ADD CONSTRAINT sp_ledger_entries_amount_new_not_null CHECK (am…\n1ms  ALTER TABLE ledger_entries ADD CONSTRAINT chk_ledger_nonzero CHECK (amount_new <> 0) NOT …\n0ms  RESET lock_timeout"
   },
   {
    "id": "ev-30",
-   "timestamp": "00:03.36",
+   "timestamp": "00:03.30",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "pglite_exec",
-   "durationMs": 239,
+   "durationMs": 232,
    "status": "ok",
-   "message": "contract applied: 17 statements in 239 ms",
-   "detail": "158ms  DO $$ DECLARE lo bigint; hi bigint; BEGIN SELECT min(id), max(id) INTO lo, hi FROM ledger…\n0ms  SET lock_timeout = '2s'\n5ms  ALTER TABLE ledger_entries VALIDATE CONSTRAINT sp_ledger_entries_amount_new_not_null\n3ms  ALTER TABLE ledger_entries VALIDATE CONSTRAINT chk_ledger_nonzero\n0ms  RESET lock_timeout\n0ms  BEGIN\n0ms  SET LOCAL lock_timeout = '2s'\n1ms  ALTER TABLE ledger_entries ALTER COLUMN amount_new SET NOT NULL\n1ms  ALTER TABLE ledger_entries DROP CONSTRAINT sp_ledger_entries_amount_new_not_null\n1ms  DROP TRIGGER sp_sync_ledger_entries_amount_trg ON ledger_entries\n0ms  DROP FUNCTION sp_sync_ledger_entries_amount_fn()\n0ms  ALTER TABLE ledger_entries ALTER COLUMN amount DROP NOT NULL\n0ms  ALTER TABLE ledger_entries RENAME COLUMN amount TO amount_old\n0ms  ALTER TABLE ledger_entries RENAME COLUMN amount_new TO amount\n0ms  COMMIT\n8ms  CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ledger_entries_account_id_partial ON ledger_e…\n50ms  ANALYZE ledger_entries"
+   "message": "contract applied: 17 statements in 232 ms",
+   "detail": "138ms  DO $$ DECLARE lo bigint; hi bigint; BEGIN SELECT min(id), max(id) INTO lo, hi FROM ledger…\n0ms  SET lock_timeout = '2s'\n5ms  ALTER TABLE ledger_entries VALIDATE CONSTRAINT sp_ledger_entries_amount_new_not_null\n3ms  ALTER TABLE ledger_entries VALIDATE CONSTRAINT chk_ledger_nonzero\n0ms  RESET lock_timeout\n0ms  BEGIN\n0ms  SET LOCAL lock_timeout = '2s'\n1ms  ALTER TABLE ledger_entries ALTER COLUMN amount_new SET NOT NULL\n1ms  ALTER TABLE ledger_entries DROP CONSTRAINT sp_ledger_entries_amount_new_not_null\n1ms  DROP TRIGGER sp_sync_ledger_entries_amount_trg ON ledger_entries\n0ms  DROP FUNCTION sp_sync_ledger_entries_amount_fn()\n0ms  ALTER TABLE ledger_entries ALTER COLUMN amount DROP NOT NULL\n0ms  ALTER TABLE ledger_entries RENAME COLUMN amount TO amount_old\n0ms  ALTER TABLE ledger_entries RENAME COLUMN amount_new TO amount\n0ms  COMMIT\n20ms  CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ledger_entries_account_id_settled ON ledger_e…\n50ms  ANALYZE ledger_entries"
   },
   {
    "id": "ev-31",
-   "timestamp": "00:03.36",
+   "timestamp": "00:03.30",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "ast_lock_scan",
@@ -291,7 +291,7 @@
   },
   {
    "id": "ev-32",
-   "timestamp": "00:03.40",
+   "timestamp": "00:03.34",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "schema_introspect",
@@ -301,7 +301,7 @@
   },
   {
    "id": "ev-33",
-   "timestamp": "00:03.44",
+   "timestamp": "00:03.38",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "rowset_hash",
@@ -311,39 +311,39 @@
   },
   {
    "id": "ev-34",
-   "timestamp": "00:03.44",
+   "timestamp": "00:03.38",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "pglite_explain",
    "durationMs": 2,
    "status": "ok",
-   "message": "Q1 1.28→0.03 ms (GroupAggregate)",
-   "detail": "Q1: GroupAggregate ← Index Only Scan on ledger_entries using idx_ledger_entries_account_id_partial"
+   "message": "Q1 1.67→0.03 ms (GroupAggregate)",
+   "detail": "Q1: GroupAggregate ← Index Only Scan on ledger_entries using idx_ledger_entries_account_id_settled"
   },
   {
    "id": "ev-35",
-   "timestamp": "00:03.51",
+   "timestamp": "00:03.46",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "rollback_test",
-   "durationMs": 46,
+   "durationMs": 45,
    "status": "ok",
    "message": "Rollback restored the baseline schema and 1 table fingerprint exactly"
   },
   {
    "id": "ev-36",
-   "timestamp": "00:03.54",
+   "timestamp": "00:03.49",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "write_benchmark",
-   "durationMs": 116,
+   "durationMs": 122,
    "status": "ok",
-   "message": "W1 +57.6% per row (2.1→3.3 µs) · budget 75%",
-   "detail": "W1: before 1.32 ms (batched) · after 1.63 ms (batched) · after rollback 1.03 ms (batched)"
+   "message": "W1 +54.4% per row (2.1→3.2 µs) · budget 75%",
+   "detail": "W1: before 1.26 ms (batched) · after 1.60 ms (batched) · after rollback 1.03 ms (batched)"
   },
   {
    "id": "ev-37",
-   "timestamp": "00:03.54",
+   "timestamp": "00:03.49",
    "stage": "verifying",
    "agent": "Gate 1 · Lock & Rollback",
    "status": "ok",
@@ -351,7 +351,7 @@
   },
   {
    "id": "ev-38",
-   "timestamp": "00:03.54",
+   "timestamp": "00:03.49",
    "stage": "verifying",
    "agent": "Gate 2 · SHA-256 Equivalence",
    "status": "ok",
@@ -359,29 +359,29 @@
   },
   {
    "id": "ev-39",
-   "timestamp": "00:03.54",
+   "timestamp": "00:03.49",
    "stage": "verifying",
    "agent": "Gate 3 · Read/Write Benchmark",
    "status": "ok",
-   "message": "PASS (Iter 1): Q1 1.28 → 0.03 ms (47.6x) · buffers −98.8% · write +57.6% (budget 75%)"
+   "message": "PASS (Iter 1): Q1 1.67 → 0.03 ms (64x) · buffers −99% · write +54.4% (budget 75%)"
   },
   {
    "id": "ev-44",
-   "timestamp": "00:03.54",
+   "timestamp": "00:03.49",
    "stage": "synthesizing",
    "agent": "SynthesisAgent",
    "model": "deterministic-engine",
    "status": "info",
-   "message": "The migration as written takes 2 blocking locks (COLUMN_TYPE_REWRITE, CONSTRAINT_VALIDATES_INLINE). The patch passed all three deterministic gates in iteration 1: on 30,000 seeded rows Q1 went from 1.28 ms to 0.03 ms (47.6x, 98.8% fewer buffers) with +57.6% per-row write cost (budget 75%), every result set identical by SHA-256, and a tested rollback.",
-   "detail": "Rollout:\n1. Run Phase 1 (expand) during normal traffic: every statement waits at most 2 s for its lock (lock_timeout), so retry on timeout instead of queueing traffic.\n2. Run the batched backfill: it commits per batch and only takes row locks; watch replication lag between batches.\n3. Run Phase 3 (validate & contract): VALIDATE CONSTRAINT takes SHARE UPDATE EXCLUSIVE, so reads and writes continue.\n4. Build indexes with CREATE INDEX CONCURRENTLY outside any transaction block, then confirm pg_index.indisvalid and rebuild any INVALID index.\n5. Keep rollback.sql at hand: it was executed in the sandbox and restored the baseline schema and data."
+   "message": "The migration as written takes 2 blocking locks (COLUMN_TYPE_REWRITE, CONSTRAINT_VALIDATES_INLINE). The patch passed all three deterministic gates in iteration 1: on 30,000 seeded rows Q1 went from 1.67 ms to 0.03 ms (64x, 99% fewer buffers) with +54.4% per-row write cost (budget 75%), every result set identical by SHA-256, and a tested rollback.",
+   "detail": "Rollout:\n1. Run Phase 1 (expand) during normal traffic: every statement waits at most 2 s for its lock (lock_timeout), so retry on timeout instead of queueing traffic.\n2. Run the batched backfill: it commits per batch and only takes row locks; watch replication lag between batches.\n3. Run Phase 3 (validate & contract): VALIDATE CONSTRAINT takes SHARE UPDATE EXCLUSIVE, so reads and writes continue.\n4. Run the column swap: one short transaction of instant renames. Deploy application code that works with the new column type first.\n5. Build the remaining indexes (they depend on swapped columns) with CREATE INDEX CONCURRENTLY and confirm pg_index.indisvalid.\n6. Keep rollback.sql at hand: it was executed in the sandbox and restored the baseline schema and data."
   },
   {
    "id": "ev-46",
-   "timestamp": "00:03.54",
+   "timestamp": "00:03.49",
    "stage": "synthesizing",
    "agent": "SynthesisAgent",
    "status": "ok",
-   "message": "VERIFIED PASS in 1 iteration(s): 47.6x read speedup, write +57.6%. Report: /reports/rpt-fintech-ledger-03"
+   "message": "VERIFIED PASS in 1 iteration(s): 64x read speedup, write +54.4%. Report: /reports/rpt-fintech-ledger-03"
   }
  ],
  "status": "verified",
@@ -395,8 +395,8 @@
   "deterministic-engine"
  ],
  "prUrl": "https://github.com/vaultpay/ledger-service/pull/904",
- "executiveSummary": "The migration as written takes 2 blocking locks (COLUMN_TYPE_REWRITE, CONSTRAINT_VALIDATES_INLINE). The patch passed all three deterministic gates in iteration 1: on 30,000 seeded rows Q1 went from 1.28 ms to 0.03 ms (47.6x, 98.8% fewer buffers) with +57.6% per-row write cost (budget 75%), every result set identical by SHA-256, and a tested rollback.",
- "rationale": "advisor index idx_ledger_entries_account_id_partial measured 1.28 → 0.03 ms on Q1 (Q1: equality on account_id; partial WHERE settled = false (10.3% of rows); INCLUDE direction, amount for index-only scans, what-if write cost +46.4% per row).\nLock safety: ledger_entries.amount: integer → numeric(18,2) done as expand/backfill/contract — shadow column amount_new kept in sync by trigger sp_sync_ledger_entries_amount_trg, batched backfill, then an instant rename swap; the original values stay in amount_old for a lossless rollback.",
+ "executiveSummary": "The migration as written takes 2 blocking locks (COLUMN_TYPE_REWRITE, CONSTRAINT_VALIDATES_INLINE). The patch passed all three deterministic gates in iteration 1: on 30,000 seeded rows Q1 went from 1.67 ms to 0.03 ms (64x, 99% fewer buffers) with +54.4% per-row write cost (budget 75%), every result set identical by SHA-256, and a tested rollback.",
+ "rationale": "advisor index idx_ledger_entries_account_id_settled measured 1.32 → 0.03 ms on Q1 (Q1: equality on account_id; partial WHERE settled = false (10.3% of rows); INCLUDE direction, amount for index-only scans · non-partial variant keyed on settled, what-if write cost +50.9% per row).\nLock safety: ledger_entries.amount: integer → numeric(18,2) done as expand/backfill/contract — shadow column amount_new kept in sync by trigger sp_sync_ledger_entries_amount_trg, batched backfill, then an instant rename swap; the original values stay in amount_old for a lossless rollback.",
  "gates": [
   {
    "gate": "lock_safety",
@@ -416,6 +416,7 @@
    "reason": "1/1 READ result sets identical (SHA-256, vs migration as written) · 1 table fingerprint match · 1 WRITE compatible",
    "metrics": {
     "readsMatched": 1,
+    "readsBrokenByMigration": 0,
     "readsTotal": 1,
     "tablesCompared": 1,
     "writesCompatible": 1
@@ -424,15 +425,18 @@
   {
    "gate": "workload_benchmark",
    "passed": true,
-   "reason": "Q1 1.28 → 0.03 ms (47.6x) · buffers −98.8% · write +57.6% (budget 75%)",
+   "reason": "Q1 1.67 → 0.03 ms (64x) · buffers −99% · write +54.4% (budget 75%)",
    "metrics": {
     "targetQueryId": "Q1",
-    "beforeMs": 1.284,
-    "afterMs": 0.027,
-    "speedup": 47.6,
-    "bufferReductionPct": 98.8,
-    "writeOverheadPct": 57.6,
-    "writeBudgetPct": 75
+    "beforeMs": 1.665,
+    "afterMs": 0.026,
+    "speedup": 64,
+    "bufferReductionPct": 99,
+    "writeOverheadPct": 54.4,
+    "writeBudgetPct": 75,
+    "workloadQueries": 2,
+    "alreadyFast": false,
+    "fastQueryMs": 1
    }
   }
  ],
@@ -462,6 +466,7 @@
      "reason": "1/1 READ result sets identical (SHA-256, vs migration as written) · 1 table fingerprint match · 1 WRITE compatible",
      "metrics": {
       "readsMatched": 1,
+      "readsBrokenByMigration": 0,
       "readsTotal": 1,
       "tablesCompared": 1,
       "writesCompatible": 1
@@ -470,19 +475,22 @@
     {
      "gate": "workload_benchmark",
      "passed": true,
-     "reason": "Q1 1.28 → 0.03 ms (47.6x) · buffers −98.8% · write +57.6% (budget 75%)",
+     "reason": "Q1 1.67 → 0.03 ms (64x) · buffers −99% · write +54.4% (budget 75%)",
      "metrics": {
       "targetQueryId": "Q1",
-      "beforeMs": 1.284,
-      "afterMs": 0.027,
-      "speedup": 47.6,
-      "bufferReductionPct": 98.8,
-      "writeOverheadPct": 57.6,
-      "writeBudgetPct": 75
+      "beforeMs": 1.665,
+      "afterMs": 0.026,
+      "speedup": 64,
+      "bufferReductionPct": 99,
+      "writeOverheadPct": 54.4,
+      "writeBudgetPct": 75,
+      "workloadQueries": 2,
+      "alreadyFast": false,
+      "fastQueryMs": 1
      }
     }
    ],
-   "durationMs": 1239
+   "durationMs": 1217
   }
  ],
  "remainingHazards": 0,

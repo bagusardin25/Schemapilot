@@ -1,13 +1,14 @@
 import React from "react";
 import Link from "next/link";
 import { ArrowRight, Plus } from "lucide-react";
-import { LOCK_HAZARD_CHIPS, PRESET_SCENARIOS } from "@/lib/presets";
+import { PRESET_SCENARIOS } from "@/lib/presets";
 import { formatNum } from "@/lib/utils";
 import { config } from "@/server/config";
 
 // Limits come from the server configuration this deployment was built with.
 const REPORT = PRESET_SCENARIOS[0].report;
-const RECORDED_TOKENS = PRESET_SCENARIOS.reduce((n, p) => n + p.report.totalTokens, 0);
+/** True while every recorded run on the landing page came from the deterministic engine. */
+const RECORDED_DETERMINISTIC = PRESET_SCENARIOS.every((p) => p.report.mode === "deterministic");
 
 const QUESTIONS: { q: string; a: React.ReactNode }[] = [
   {
@@ -17,8 +18,8 @@ const QUESTIONS: { q: string; a: React.ReactNode }[] = [
         No. Agents may draft the rewrite, but the verdict comes from three deterministic gates
         that execute real SQL in the sandbox: a lock scan with a live expand, contract and
         rollback replay, SHA-256 hashes of every result set, and measured EXPLAIN plans. With
-        no API key configured the whole loop runs on the deterministic engine; the recorded
-        runs on this page used {RECORDED_TOKENS} LLM tokens.
+        no API key configured the whole loop runs on the deterministic engine
+        {RECORDED_DETERMINISTIC ? ", which is how the recorded runs on this page were produced" : ""}.
       </>
     ),
   },
@@ -28,8 +29,9 @@ const QUESTIONS: { q: string; a: React.ReactNode }[] = [
       <>
         On the server, inside an in-memory PGlite sandbox (PostgreSQL compiled to WebAssembly)
         that is created for the audit and discarded when it ends. Nothing connects to your
-        database. The finished report, including the SQL you submitted, is saved so that its
-        permalink keeps working.
+        database. The finished report, including the SQL you submitted, is kept by the server
+        (in SQLite on a long-lived host, in memory only on a serverless one) and in the
+        browser that ran the audit.
       </>
     ),
   },
@@ -41,8 +43,8 @@ const QUESTIONS: { q: string; a: React.ReactNode }[] = [
         validation and DDL behave as they do on a server. The data is synthetic: generated from
         your schema with skewed distributions, {formatNum(config.sandbox.defaultRows)} rows in
         the largest table by default. Latencies are comparisons inside one sandbox, before
-        against after, and not a forecast of production timings. Lock hazards come from{" "}
-        {LOCK_HAZARD_CHIPS.length} deterministic rules over the parsed statements.
+        against after, and not a forecast of production timings. Lock hazards come from more
+        than 20 deterministic rules over the parsed statements.
       </>
     ),
   },
@@ -52,8 +54,8 @@ const QUESTIONS: { q: string; a: React.ReactNode }[] = [
       <>
         {config.rateLimitPerHour} audits per hour per IP address, {config.maxInputBytes / 1000} KB
         per SQL input, {config.maxWorkloadQueries} workload queries and up to{" "}
-        {REPORT.maxIterations} self-correction rounds per audit. With your own Gemini or OpenAI
-        key the ceiling rises to {config.byokRateLimitPerHour} audits per hour; the key is sent
+        {REPORT.maxIterations} optimizer iterations per audit. With your own Gemini, OpenAI or
+        DeepSeek key the ceiling rises to {config.byokRateLimitPerHour} audits per hour; the key is sent
         with each request and never stored.
       </>
     ),
@@ -62,10 +64,11 @@ const QUESTIONS: { q: string; a: React.ReactNode }[] = [
     q: "What do I get when an audit finishes?",
     a: (
       <>
-        A permalinked proof report: the zero-downtime patch split into expand, validate and
-        rollback scripts, the EXPLAIN trees before and after, a SHA-256 receipt for every
-        workload query, the measured write cost and a review ready to paste into the pull
-        request.
+        A proof report: the zero-downtime patch split into expand, contract and rollback
+        scripts, the EXPLAIN trees before and after, a SHA-256 receipt for every workload
+        query, the measured write cost and a review ready to paste into the pull request. On
+        a long-lived host its link can be shared; on serverless hosts it opens only in the
+        browser that ran the audit.
       </>
     ),
   },

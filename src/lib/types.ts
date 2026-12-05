@@ -208,10 +208,8 @@ export const AuditRequestSchema = z.object({
     .string({ error: "Proposed migration SQL is required" })
     .min(5, "Proposed migration SQL is required")
     .max(50000, "Migration SQL exceeds 50 KB"),
-  workloadSql: z
-    .string({ error: "Workload queries are required" })
-    .min(5, "Workload queries are required")
-    .max(50000, "Workload SQL exceeds 50 KB"),
+  // Optional: without a workload the audit covers lock safety, the migrated data and the rollback.
+  workloadSql: z.string().max(50000, "Workload SQL exceeds 50 KB").default(""),
   prUrl: z.string().url().optional().or(z.literal("")),
 });
 

@@ -168,10 +168,23 @@ export function GitHubPrModal({
   );
 }
 
-const PROVIDERS = [
-  { id: "gemini", label: "Google Gemini", placeholder: "AIzaSy..." },
-  { id: "openai", label: "OpenAI", placeholder: "sk-..." },
-] as const;
+export type ByokProvider = "gemini" | "openai" | "deepseek";
+
+// Same shapes the server accepts (src/server/llm/providers.ts › detectByokProvider). OpenAI and
+// DeepSeek keys both start with "sk-", so the chosen provider travels with the key.
+const SK_KEY = /^sk-[0-9A-Za-z_\-]{20,240}$/;
+const PROVIDERS: readonly { id: ByokProvider; label: string; placeholder: string; pattern: RegExp; hint: string }[] = [
+  {
+    id: "gemini",
+    label: "Gemini",
+    placeholder: "AIzaSy... or AQ....",
+    // Same shapes the server accepts: the classic "AIza…" key and the newer "AQ.…" key.
+    pattern: /^(?:AIza[0-9A-Za-z_\-]{30,120}|AQ\.[0-9A-Za-z_\-]{20,200})$/,
+    hint: "A Gemini key starts with “AIza” or “AQ.”.",
+  },
+  { id: "openai", label: "OpenAI", placeholder: "sk-...", pattern: SK_KEY, hint: "An OpenAI key starts with “sk-”." },
+  { id: "deepseek", label: "DeepSeek", placeholder: "sk-...", pattern: SK_KEY, hint: "A DeepSeek key starts with “sk-”." },
+];
 
 export function ByokModal({
   open,
@@ -182,17 +195,16 @@ export function ByokModal({
 }: {
   open: boolean;
   onClose: () => void;
-  provider: "gemini" | "openai";
+  provider: ByokProvider;
   apiKey: string;
-  onSave: (provider: "gemini" | "openai", key: string) => void;
+  onSave: (provider: ByokProvider, key: string) => void;
 }) {
-  const [selectedProvider, setSelectedProvider] = useState<"gemini" | "openai">(provider);
+  const [selectedProvider, setSelectedProvider] = useState<ByokProvider>(provider);
   const [draftKey, setDraftKey] = useState(apiKey);
 
   const activeProvider = PROVIDERS.find((p) => p.id === selectedProvider) ?? PROVIDERS[0];
   const trimmed = draftKey.trim();
-  // Same prefixes the server accepts (src/server/llm/providers.ts › detectByokProvider).
-  const formatOk = !trimmed || (selectedProvider === "gemini" ? /^AIza[0-9A-Za-z_\-]{30,}$/ : /^sk-[0-9A-Za-z_\-]{20,}$/).test(trimmed);
+  const formatOk = !trimmed || activeProvider.pattern.test(trimmed);
 
   function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -230,7 +242,7 @@ export function ByokModal({
         <form onSubmit={handleSave} className="mt-5 space-y-4">
           <fieldset>
             <legend className={LABEL_CLASS}>Provider</legend>
-            <div className="mt-1.5 grid grid-cols-2 gap-2">
+            <div className="mt-1.5 grid grid-cols-3 gap-2">
               {PROVIDERS.map((p) => (
                 <button
                   key={p.id}
@@ -267,13 +279,7 @@ export function ByokModal({
               aria-invalid={!formatOk}
               className={INPUT_CLASS}
             />
-            {!formatOk && (
-              <p className="mt-1.5 text-xs text-bad">
-                {selectedProvider === "gemini"
-                  ? "A Gemini key starts with “AIza” and is about 39 characters long."
-                  : "An OpenAI key starts with “sk-”."}
-              </p>
-            )}
+            {!formatOk && <p className="mt-1.5 text-xs text-bad">{activeProvider.hint}</p>}
           </div>
 
           <div

@@ -47,6 +47,14 @@ const signed = (n: number) => `${n >= 0 ? "+" : "−"}${Math.abs(n)}%`;
 const READS = REPORT.queryProofs.filter((q) => q.type === "READ");
 const READS_MATCHED = READS.filter((q) => q.matched).length;
 
+/** How the recording was produced: its token count, or the engine when no LLM was involved. */
+const ENGINE_NOTE =
+  REPORT.totalTokens > 0
+    ? `${formatNum(REPORT.totalTokens)} LLM tokens`
+    : REPORT.mode === "deterministic"
+      ? "deterministic engine"
+      : "";
+
 const GATES = [
   {
     id: "g1",
@@ -396,8 +404,8 @@ export function AuditReplay() {
           <span className="text-fg-subtle">
             · {formatNum(REPORT.rowsSeeded)} rows ·{" "}
             {done
-              ? `${fmtMs(SUMMARY.beforeReadMs)} → ${fmtMs(SUMMARY.afterReadMs)} ms · ${REPORT.iterations} iteration${REPORT.iterations === 1 ? "" : "s"} · ${REPORT.totalTokens} LLM tokens`
-              : `up to ${REPORT.maxIterations} self-corrections`}
+              ? `${fmtMs(SUMMARY.beforeReadMs)} → ${fmtMs(SUMMARY.afterReadMs)} ms · ${REPORT.iterations} iteration${REPORT.iterations === 1 ? "" : "s"}${ENGINE_NOTE ? ` · ${ENGINE_NOTE}` : ""}`
+              : `up to ${REPORT.maxIterations} iterations`}
           </span>
         </p>
         <Link

@@ -83,9 +83,10 @@ export interface EmptyProbeResult {
 /**
  * Applies the migration to the empty schema inside a transaction, introspects the result and
  * rolls back. Reveals what the migration intends (new columns, constraints, indexes) before
- * any data exists, so the seeder can respect constraints the migration will add.
+ * any data exists, so the seeder can respect constraints the migration will add. `onMigrated`
+ * runs inside that transaction, on the migrated schema.
  */
-export async function emptyProbe(sb: Sandbox, migration: SqlStatement[]): Promise<EmptyProbeResult> {
+export async function emptyProbe(sb: Sandbox, migration: SqlStatement[], onMigrated?: () => Promise<void>): Promise<EmptyProbeResult> {
   const prepared: { text: string; kind: string }[] = [];
   const skipped: string[] = [];
   for (const s of migration) {
@@ -107,6 +108,8 @@ export async function emptyProbe(sb: Sandbox, migration: SqlStatement[]): Promis
       return { ok: false, catalog: null, failed: res.failed, skipped };
     }
     const catalog = await introspect(sb);
+    // Runs while the migrated schema is still visible, before the rollback.
+    if (onMigrated) await onMigrated();
     return { ok: true, catalog, skipped };
   } finally {
     if (sb.alive) await sb.exec("ROLLBACK").catch(() => undefined);

@@ -9,11 +9,15 @@ const sum = (pick: (r: (typeof REPORTS)[number]) => number) => REPORTS.reduce((n
 const LOCKS_BEFORE = sum((r) => r.summary.locksEliminated);
 const LOCKS_AFTER = sum((r) => r.remainingHazards ?? 0);
 const PEAK_SPEEDUP = Math.max(...REPORTS.map((r) => r.summary.speedupMultiplier));
+// Gate 2 hashes every READ of a workload against the migration as written, rewritten or not.
 const READS = REPORTS.flatMap((r) => r.queryProofs.filter((q) => q.type === "READ"));
 const MATCH_PCT = Math.round((READS.filter((q) => q.matched).length / READS.length) * 100);
+// Per-audit figures only: the slowest run, the smallest and largest seed, the most tokens.
 const SLOWEST_S = (Math.max(...REPORTS.map((r) => r.totalDurationMs)) / 1000).toFixed(1);
-const ROWS = sum((r) => r.rowsSeeded);
-const TOKENS = sum((r) => r.totalTokens);
+const ROWS_MIN = Math.min(...REPORTS.map((r) => r.rowsSeeded));
+const ROWS_MAX = Math.max(...REPORTS.map((r) => r.rowsSeeded));
+const ROWS_SPAN = ROWS_MIN === ROWS_MAX ? formatNum(ROWS_MAX) : `${formatNum(ROWS_MIN)}–${formatNum(ROWS_MAX)}`;
+const TOKENS_MAX = Math.max(...REPORTS.map((r) => r.totalTokens));
 
 const METRICS: { value: React.ReactNode; label: string }[] = [
   {
@@ -32,11 +36,12 @@ const METRICS: { value: React.ReactNode; label: string }[] = [
   },
   {
     value: `${MATCH_PCT}%`,
-    label: "of rewritten reads return hash-identical rows",
+    label: `of the ${READS.length} workload reads return hash-identical rows after the patch`,
   },
   {
     value: `≤ ${SLOWEST_S} s`,
-    label: `per audit on ${formatNum(ROWS)} seeded rows, ${TOKENS} LLM tokens`,
+    // Runs recorded on the deterministic engine used no tokens: the clause is left out then.
+    label: `per recorded audit, each on ${ROWS_SPAN} seeded rows${TOKENS_MAX > 0 ? ` and ≤ ${formatNum(TOKENS_MAX)} LLM tokens` : ""}`,
   },
 ];
 

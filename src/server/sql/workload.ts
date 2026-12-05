@@ -39,8 +39,15 @@ function defaultLabel(kind: string, tables: string[]): string {
  * from the AST (never from the label), so a mislabelled INSERT is still treated as a write.
  */
 export async function parseWorkload(sql: string): Promise<WorkloadQuery[]> {
+  // Blank or comment-only input is "no workload", not a syntax error.
+  const blank = !sql
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/--[^\n]*/g, "")
+    .trim();
+  if (blank) return [];
   const stmts = await splitStatements(sql, "Workload SQL");
-  if (stmts.length === 0) throw new SqlParseError("Workload SQL: no statements found.");
+  // No workload is allowed: the audit then has nothing to benchmark and covers lock safety only.
+  if (stmts.length === 0) return [];
   if (stmts.length > config.maxWorkloadQueries) {
     throw new SqlParseError(
       `Workload SQL: ${stmts.length} statements found; the sandbox benchmarks at most ${config.maxWorkloadQueries}.`

@@ -87,15 +87,16 @@ const ARCHITECTURE_SECTIONS = [
     num: "04",
     id: "resilience",
     navTitle: "Failover and keys",
-    title: "Structured outputs and resilient failover",
-    subtitle: "Vercel AI SDK 7.1 with automatic provider failover and bring-your-own-key",
+    title: "Three providers that back each other up",
+    subtitle: "Gemini, OpenAI and DeepSeek share the agents on Vercel AI SDK 7.1; any of them can cover for the others",
     icon: Lock,
-    body: "Built on Vercel AI SDK 7.1 using the modern generateText({ output: Output.object({ schema }) }) API (replacing deprecated generateObject) with Zod 4.6 validation and multi-provider fallback.",
+    body: "Built on Vercel AI SDK 7.1 using the modern generateText({ output: Output.object({ schema }) }) API (replacing deprecated generateObject) with Zod 4.6 validation. Each agent has a lead provider, the other two stand behind it, and the deterministic engine answers last.",
     specs: [
-      { label: "Primary model tier", desc: "Gemini 4 Hydrogen (fast profiling/seeding) + Gemini 4 Neon (deep SQL optimization); every model ID is overridable via SP_MODEL_*." },
-      { label: "Automatic failover", desc: "On any provider error (429, 503, timeout, or an object that fails the Zod schema) the call moves to OpenAI GPT-6 Luna / GPT-6.1 Sol, and the trace records why." },
-      { label: "Deterministic last resort", desc: "With no API key, or when every model fails, each agent falls back to the deterministic engine, so the sandbox, the gates and the proof still run." },
-      { label: "Guest rate limit and own key", desc: "10 audits/IP/hour for guests, 60 with a key sent per audit in the x-byok-key header, which is never logged or stored." },
+      { label: "A lead per agent", desc: "By default Gemini leads the Profiler, OpenAI leads the LockAuditor and the Optimizer, and DeepSeek leads the Seeder and the Synthesizer. SP_LLM_ROUTING changes the leads, SP_MODEL_* the model IDs." },
+      { label: "Backup on any failure", desc: "On a provider error (401, 429, 503, timeout), an object that fails the Zod schema, or an answer the agent's own check rejects, the call moves to the next provider, and the trace records why. What fails hard is skipped for the rest of that audit: the whole provider for a rejected key, only that model for a quota, an unknown model or a timeout. The server remembers it for a few minutes, so the next audit does not pay for the same failed call." },
+      { label: "A different model after a rejection", desc: "When a gate rejects a patch, the next Optimizer iteration is led by the next provider in the ring, so the retry is not the same model repeating itself." },
+      { label: "Deterministic last resort", desc: "With no API key, or when every provider fails, each agent falls back to the deterministic engine, so the sandbox, the gates and the proof still run." },
+      { label: "Guest rate limit and own key", desc: "10 audits/IP/hour for guests, 60 with a Gemini, OpenAI or DeepSeek key sent per audit in the x-byok-key header, which is never logged or stored." },
     ],
   },
   {
@@ -154,8 +155,9 @@ const DecisionSchema = z.object({
   queryRewrites: z.array(z.object({ queryId: z.string(), sql: z.string(), note: z.string() })),
 });
 
-// src/server/llm/providers.ts (abridged): Gemini first, then OpenAI, until one validates.
-for (const ref of ctx.chains[req.tier]) {
+// src/server/llm/providers.ts (abridged): the agent's lead first, then the other providers.
+// The Optimizer passes rotation = iteration - 1, so a rejected patch is retried by another model.
+for (const ref of modelChain(ctx, req.tier, req.role, req.rotation)) {
   try {
     const res = await generateText({
       model: ref.model,
@@ -165,9 +167,16 @@ for (const ref of ctx.chains[req.tier]) {
       timeout: config.llm.timeoutMs,
       abortSignal: ctx.signal,
     });
-    return { output: res.output, model: ref.modelId, fallback: errors.length > 0, errors };
+    const accepted = req.accept ? await req.accept(res.output) : res.output;
+    if (typeof accepted === "string") {
+      errors.push(\`\${ref.modelId}: answer rejected (\${accepted})\`); // next provider's turn
+      continue;
+    }
+    return { output: accepted, model: ref.modelId, fallback: errors.length > 0, errors };
   } catch (e) {
     errors.push(\`\${ref.modelId}: \${describeError(e)}\`); // reported in the SSE trace
+    const outage = outageOf(e); // bad key -> the provider; quota, unknown model, timeout -> that model
+    if (outage) ctx.down.set(outage.scope === "provider" ? ref.provider : modelKey(ref), describeError(e));
   }
 }
 throw new LlmUnavailableError(errors); // -> the deterministic engine takes over`;

@@ -79,7 +79,7 @@ const STEPS = [
   },
   {
     title: "Keep the receipt",
-    body: "The final event carries the full report. The same report stays readable at its permalink, with the patch, the EXPLAIN trees and every hash.",
+    body: "The final event carries the full report: the patch, the EXPLAIN trees and every hash. A long-lived host also keeps it at /reports/[id]; on serverless hosts that link opens only in the browser that ran the audit.",
   },
 ];
 

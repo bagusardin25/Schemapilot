@@ -17,7 +17,20 @@ export interface UserIndex {
   sql: string;
   rollback: string;
   columns: string[];
+  /** Key columns when this is a plain btree index (no predicate, no expression key); undefined otherwise. */
+  plainKeys?: string[];
   original: string;
+}
+
+/** An index the rewriter adds under a new foreign key, unless a chosen index already leads with the same columns. */
+export interface FkIndex {
+  name: string;
+  /** Qualified table name. */
+  table: string;
+  tableName: string;
+  columns: string[];
+  sql: string;
+  rollback: string;
 }
 
 export interface MigrationPlan {
@@ -30,6 +43,8 @@ export interface MigrationPlan {
   swaps: string[][];
   dropIndexes: string[];
   rollbackIndexes: string[];
+  /** Index drops that must follow the schema revert: a unique index cannot be dropped while its constraint exists. */
+  rollbackIndexesAfter: string[];
   rollbackMeta: string[][];
   rollbackSwaps: string[][];
   analyzeTables: Set<string>;
@@ -37,6 +52,7 @@ export interface MigrationPlan {
   unresolved: string[];
   irreversible: string[];
   userIndexes: UserIndex[];
+  fkIndexes: FkIndex[];
   /** table → columns whose physical column changes in a swap (indexes on them go after the swap). */
   swapped: Map<string, Set<string>>;
   /** table → column → shadow name, while the swap is pending. */
@@ -119,6 +135,7 @@ export function emptyPlan(): MigrationPlan {
     swaps: [],
     dropIndexes: [],
     rollbackIndexes: [],
+    rollbackIndexesAfter: [],
     rollbackMeta: [],
     rollbackSwaps: [],
     analyzeTables: new Set(),
@@ -126,6 +143,7 @@ export function emptyPlan(): MigrationPlan {
     unresolved: [],
     irreversible: [],
     userIndexes: [],
+    fkIndexes: [],
     swapped: new Map(),
     shadows: new Map(),
   };
@@ -142,6 +160,7 @@ async function toConcurrentIndex(s: SqlStatement, table: string, ctx: Ctx): Prom
   const toks = await tokenize(s.text);
   const iIdx = toks.findIndex((t) => t.keyword === "INDEX");
   const cols: string[] = (n.indexParams ?? []).map((p: PgNode) => p.IndexElem?.name ?? "expr");
+  const plain = !n.whereClause && (!n.accessMethod || n.accessMethod === "btree") && (n.indexParams ?? []).every((p: PgNode) => p.IndexElem?.name);
   let name: string = n.idxname;
   let insertAt = toks[iIdx].end;
   let insertion = "";
@@ -169,6 +188,7 @@ async function toConcurrentIndex(s: SqlStatement, table: string, ctx: Ctx): Prom
     sql,
     rollback: `DROP INDEX CONCURRENTLY IF EXISTS ${schema}${quoteIdent(name)}`,
     columns: cols,
+    plainKeys: plain ? cols : undefined,
     original: oneLine(s.text),
   };
 }
@@ -375,12 +395,19 @@ function foreignKeyNotValid(t: TableInfo, name: string, cols: string[], refSql: 
   ctx.plan.metaExpand.push(`${head} ADD CONSTRAINT ${quoteIdent(name)} FOREIGN KEY (${cols.map(quoteIdent).join(", ")}) ${refSql} NOT VALID`);
   ctx.plan.validate.push(`${head} VALIDATE CONSTRAINT ${quoteIdent(name)}`);
   ctx.plan.rollbackMeta.push([`${head} DROP CONSTRAINT IF EXISTS ${quoteIdent(name)}`]);
-  const indexed = t.indexes.some((i) => cols.every((c, j) => i.columns[j] === c));
-  if (!indexed) {
+  const indexed = t.indexes.some((i) => i.valid && i.method === "btree" && !i.predicate && cols.every((c, j) => i.columns[j] === c));
+  if (!indexed && !ctx.plan.fkIndexes.some((f) => f.table === t.qualified && f.columns.join(",") === cols.join(","))) {
+    // Whether this index is needed is decided when the patch is assembled: an index the migration
+    // creates itself (or one the optimizer picks) that leads with the same columns already serves it.
     const idx = shortName([t.name, ...cols], "idx");
-    ctx.plan.cicExpand.push(`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${quoteIdent(idx)} ON ${t.qualified} (${cols.map(quoteIdent).join(", ")})`);
-    ctx.plan.rollbackIndexes.push(`DROP INDEX CONCURRENTLY IF EXISTS ${quoteIdent(idx)}`);
-    ctx.plan.notes.push(`Indexed ${t.name}(${cols.join(", ")}) so the new foreign key does not force scans on parent deletes.`);
+    ctx.plan.fkIndexes.push({
+      name: idx,
+      table: t.qualified,
+      tableName: t.name,
+      columns: cols,
+      sql: `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${quoteIdent(idx)} ON ${t.qualified} (${cols.map(quoteIdent).join(", ")})`,
+      rollback: `DROP INDEX CONCURRENTLY IF EXISTS ${quoteIdent(idx)}`,
+    });
   }
 }
 
@@ -388,8 +415,10 @@ function uniqueViaIndex(t: TableInfo, name: string, cols: string[], kind: "UNIQU
   const head = `ALTER TABLE ${t.qualified}`;
   ctx.plan.cicExpand.push(`CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS ${quoteIdent(name)} ON ${t.qualified} (${cols.map(quoteIdent).join(", ")})`);
   ctx.plan.validate.push(`${head} ADD CONSTRAINT ${quoteIdent(name)} ${kind} USING INDEX ${quoteIdent(name)}`);
+  // Dropping the constraint drops its index. The explicit DROP INDEX only matters when the rollback
+  // runs before the constraint was attached, and it has to come after the constraint is gone.
   ctx.plan.rollbackMeta.push([`${head} DROP CONSTRAINT IF EXISTS ${quoteIdent(name)}`]);
-  ctx.plan.rollbackIndexes.push(`DROP INDEX CONCURRENTLY IF EXISTS ${quoteIdent(name)}`);
+  ctx.plan.rollbackIndexesAfter.push(`DROP INDEX CONCURRENTLY IF EXISTS ${quoteIdent(name)}`);
 }
 
 async function addConstraint(cmd: PgNode, part: string, t: TableInfo, ctx: Ctx) {
@@ -672,6 +701,27 @@ export async function planMigration(stmts: SqlStatement[], baseline: CatalogSnap
       case "VacuumStmt":
         // Planner statistics are refreshed at the end of the contract phase.
         break;
+      case "CreateEnumStmt": {
+        ctx.plan.metaExpand.push(s.text);
+        const type = nameList(n.typeName).map(quoteIdent).join(".");
+        if (type) ctx.plan.rollbackMeta.push([`DROP TYPE IF EXISTS ${type}`]);
+        break;
+      }
+      case "AlterEnumStmt": {
+        ctx.plan.metaExpand.push(s.text);
+        const names = nameList(n.typeName);
+        const type = names.map(quoteIdent).join(".");
+        const lit = (v: string) => `'${String(v).replace(/'/g, "''")}'`;
+        if (n.oldVal && n.newVal) {
+          ctx.plan.rollbackMeta.push([`ALTER TYPE ${type} RENAME VALUE ${lit(n.newVal)} TO ${lit(n.oldVal)}`]);
+        } else if (n.newVal) {
+          // PostgreSQL has no ALTER TYPE ... DROP VALUE: the label outlives a rollback, which is harmless while no row uses it.
+          ctx.plan.irreversible.push(`enum ${names.join(".")} value ${lit(n.newVal)} (PostgreSQL cannot remove an enum value)`);
+          ctx.plan.rollbackMeta.push([`-- Irreversible: ${lit(n.newVal)} stays in enum ${names.join(".")}; PostgreSQL cannot remove enum values, and an unused value changes nothing.`]);
+          ctx.plan.notes.push(`${names.join(".")}: ADD VALUE is instant and safe, but it cannot be rolled back. The rollback restores everything else and leaves the unused label in place.`);
+        }
+        break;
+      }
       case "CreateTrigStmt": {
         ctx.plan.metaExpand.push(s.text);
         if (n.trigname && n.relation) ctx.plan.rollbackMeta.push([`DROP TRIGGER IF EXISTS ${quoteIdent(n.trigname)} ON ${q(relName(n.relation))}`]);
@@ -688,13 +738,26 @@ export interface AssembledPatch {
   expandSql: string;
   contractSql: string;
   rollbackSql: string;
+  /** Notes that depend on the chosen index set (foreign-key indexes added or already covered). */
+  notes: string[];
 }
 
 /** Lays the plan out as expand / contract / rollback scripts with the chosen indexes. */
 export function assemblePatch(
   plan: MigrationPlan,
-  indexes: { sql: string; rollback: string; table: string; columns: string[]; comment?: string }[]
+  indexes: { name?: string; sql: string; rollback: string; table: string; columns: string[]; plainKeys?: string[]; comment?: string }[]
 ): AssembledPatch {
+  // A new foreign key gets its own index only when no chosen index already leads with its columns.
+  const notes: string[] = [];
+  const fkIdx = plan.fkIndexes.filter((f) => {
+    const cover = indexes.find((i) => i.table === f.table && i.plainKeys && f.columns.every((c, j) => i.plainKeys![j] === c));
+    if (cover) {
+      notes.push(`${f.tableName}(${f.columns.join(", ")}): ${cover.name ?? "an index in this patch"} already leads with the new foreign key's column${f.columns.length === 1 ? "" : "s"}, so no second index is added.`);
+      return false;
+    }
+    notes.push(`Indexed ${f.tableName}(${f.columns.join(", ")}) so the new foreign key does not force scans on parent deletes.`);
+    return true;
+  });
   const touchesSwap = (ix: { table: string; columns: string[] }) => {
     const sw = plan.swapped.get(ix.table);
     return Boolean(sw && ix.columns.some((c) => sw.has(c)));
@@ -709,7 +772,7 @@ export function assemblePatch(
     expand.push(...plan.metaExpand);
     expand.push("RESET lock_timeout");
   }
-  const cic = [...plan.cicExpand, ...preIdx.map(withComment)];
+  const cic = [...plan.cicExpand, ...fkIdx.map((f) => f.sql), ...preIdx.map(withComment)];
   if (cic.length) {
     expand.push(`-- Index builds: CONCURRENTLY, outside any transaction block (writes keep flowing)\n${cic[0]}`);
     expand.push(...cic.slice(1));
@@ -717,7 +780,12 @@ export function assemblePatch(
 
   const contract: string[] = [];
   if (plan.backfill.length) {
-    contract.push(`-- Phase 2 · BACKFILL: batched, row locks only\n${plan.backfill[0]}`);
+    // Only a DO block commits per batch; a plain UPDATE/DELETE (no single integer key to batch on,
+    // or a data statement kept from the migration) is one transaction.
+    const allBatched = plan.backfill.every((b) => b.trimStart().startsWith("DO $$"));
+    contract.push(
+      `-- Phase 2 · BACKFILL: ${allBatched ? "batched, row locks only" : "row locks only; a statement outside a DO block runs as one transaction, so schedule it off-peak"}\n${plan.backfill[0]}`
+    );
     contract.push(...plan.backfill.slice(1));
   }
   const meta = [...plan.validate, ...plan.notNull, ...plan.dropMeta];
@@ -740,7 +808,7 @@ export function assemblePatch(
   if (analyze.size) contract.push(`-- Refresh planner statistics\nANALYZE ${[...analyze].join(", ")}`);
 
   const rollback: string[] = [];
-  const idxRb = [...indexes.map((i) => i.rollback), ...plan.rollbackIndexes];
+  const idxRb = [...indexes.map((i) => i.rollback), ...fkIdx.map((f) => f.rollback), ...plan.rollbackIndexes];
   if (idxRb.length) {
     rollback.push(`-- Drop new indexes first (CONCURRENTLY, outside transactions)\n${idxRb[0]}`);
     rollback.push(...idxRb.slice(1));
@@ -752,6 +820,12 @@ export function assemblePatch(
     rollback.push("-- Revert schema changes (instant metadata operations)\nSET lock_timeout = '2s'");
     rollback.push(...execMeta);
     rollback.push("RESET lock_timeout");
+  }
+  if (plan.rollbackIndexesAfter.length) {
+    rollback.push(
+      `-- Unique indexes built for a constraint: already gone if the constraint was dropped above, removed here if it was never attached\n${plan.rollbackIndexesAfter[0]}`
+    );
+    rollback.push(...plan.rollbackIndexesAfter.slice(1));
   }
   [...plan.rollbackSwaps].reverse().forEach((sw) => {
     rollback.push(`-- Swap back to the original column (original values were never modified)\n${sw[0]}`);
@@ -774,5 +848,6 @@ export function assemblePatch(
     expandSql: join(expand) || "-- No expand-phase changes required.",
     contractSql: join(contract) || "-- No contract-phase changes required.",
     rollbackSql: join(rollback) || "-- Nothing to roll back.",
+    notes,
   };
 }

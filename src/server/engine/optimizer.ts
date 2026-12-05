@@ -16,7 +16,8 @@ import type { GateThresholds } from "./verify";
  *   2. On a gate rejection, apply the smallest change that addresses the measured failure:
  *      prune indexes no plan uses, consolidate into the best measured composite when the write
  *      budget is exceeded, strengthen with a measured candidate when reads are insufficient,
- *      revert a query rewrite that changed results.
+ *      take out an added index that did not pay off or slowed another query, revert a query
+ *      rewrite that changed results.
  *   3. Stop early — honestly — when no remedy exists or the next patch would repeat one.
  */
 
@@ -41,12 +42,22 @@ export interface OptimizerState {
   customRewrites: Map<string, { sql: string; note: string }>;
   /** Rewrites Gate 2 rejected, per query (never proposed again). */
   rejectedRewrites: Map<string, string[]>;
+  /** Advisor candidates (by key) that Gate 3 measured and found wanting; never proposed again. */
+  rejectedCandidates: Set<string>;
   dropped: Map<string, string>;
   history: { proposal: PatchProposal; result: VerificationResult }[];
 }
 
 export function emptyState(): OptimizerState {
-  return { indexes: [], disabledRewrites: new Set(), customRewrites: new Map(), rejectedRewrites: new Map(), dropped: new Map(), history: [] };
+  return {
+    indexes: [],
+    disabledRewrites: new Set(),
+    customRewrites: new Map(),
+    rejectedRewrites: new Map(),
+    rejectedCandidates: new Set(),
+    dropped: new Map(),
+    history: [],
+  };
 }
 
 export function cloneState(s: OptimizerState): OptimizerState {
@@ -55,6 +66,7 @@ export function cloneState(s: OptimizerState): OptimizerState {
     disabledRewrites: new Set(s.disabledRewrites),
     customRewrites: new Map(s.customRewrites),
     rejectedRewrites: new Map([...s.rejectedRewrites].map(([k, v]) => [k, [...v]])),
+    rejectedCandidates: new Set(s.rejectedCandidates),
     dropped: new Map(s.dropped),
     history: [...s.history],
   };
@@ -74,6 +86,7 @@ function userIndexes(inp: OptimizerInputs): ProposedIndex[] {
     name: u.name,
     table: qualified(inp.baseline, u.table),
     columns: u.columns,
+    plainKeys: u.plainKeys,
     sql: u.sql,
     rollback: u.rollback,
     origin: "user" as const,
@@ -82,7 +95,17 @@ function userIndexes(inp: OptimizerInputs): ProposedIndex[] {
 }
 
 export function fromCandidate(c: IndexCandidate): ProposedIndex {
-  return { name: c.name, table: c.table, columns: c.refColumns, sql: c.sql, rollback: c.rollback, origin: "advisor", reason: c.reason, candidateKey: c.key };
+  return {
+    name: c.name,
+    table: c.table,
+    columns: c.refColumns,
+    plainKeys: c.where ? undefined : c.columns,
+    sql: c.sql,
+    rollback: c.rollback,
+    origin: "advisor",
+    reason: c.reason,
+    candidateKey: c.key,
+  };
 }
 
 function whatIfFor(inp: OptimizerInputs, id: string) {
@@ -176,6 +199,15 @@ export interface ProposalMeta {
   latencyMs?: number;
 }
 
+/**
+ * A later correction swapped the advisor index `from` for `to`: reasons recorded for the
+ * migration's own dropped indexes ("replaced by <from>") must name the index the patch ships.
+ */
+function retarget(state: OptimizerState, from: string, to: string) {
+  const whole = new RegExp(`(?<![A-Za-z0-9_])${from.replace(/[^A-Za-z0-9_]/g, "\\$&")}(?![A-Za-z0-9_])`, "g");
+  for (const [name, reason] of state.dropped) state.dropped.set(name, reason.replace(whole, () => to));
+}
+
 /** Assembles the lock-safe patch for a state (expand / contract / rollback + rewrites). */
 export function buildProposal(
   inp: OptimizerInputs,
@@ -187,12 +219,13 @@ export function buildProposal(
 ): PatchProposal {
   const patch = assemblePatch(
     inp.plan,
-    state.indexes.map((i) => ({ sql: i.sql, rollback: i.rollback, table: i.table, columns: i.columns, comment: comment(i) }))
+    state.indexes.map((i) => ({ name: i.name, sql: i.sql, rollback: i.rollback, table: i.table, columns: i.columns, plainKeys: i.plainKeys, comment: comment(i) }))
   );
+  const notes = [...inp.plan.notes, ...patch.notes];
   const optimizedQueries = stateRewrites(inp, state);
 
   const lines: string[] = [...why];
-  if (inp.plan.notes.length) lines.push(...inp.plan.notes.map((n) => `Lock safety: ${n}`));
+  if (notes.length) lines.push(...notes.map((n) => `Lock safety: ${n}`));
   if (inp.plan.unresolved.length) lines.push(...inp.plan.unresolved.map((u) => `Unresolved (kept verbatim, Gate 1 will judge it): ${u}`));
   if (optimizedQueries.length) lines.push(...optimizedQueries.map((q) => `Query ${q.queryId}: ${q.note}`));
   for (const [name, reason] of state.dropped) lines.push(`Dropped ${name}: ${reason}`);
@@ -212,7 +245,7 @@ export function buildProposal(
     indexes: [...state.indexes],
     droppedIndexes: [...state.dropped].map(([name, reason]) => ({ name, reason })),
     rationale: lines.join("\n"),
-    notes: [...inp.plan.notes],
+    notes,
     allowedExtraColumns: legacyColumns(inp.plan),
     irreversible: [...inp.plan.irreversible],
     unresolved: [...inp.plan.unresolved],
@@ -269,13 +302,19 @@ export function nextProposal(inp: OptimizerInputs, prev: OptimizerState, last: {
   const changes: string[] = [];
   const budget = inp.gates.writeBudgetPct;
   const t = inp.targetQueryId;
+  /** Ranked candidates, minus the ones a gate has already measured and rejected. */
+  const ranked = (exclude: Iterable<string> = []) => rankedCandidates(inp, new Set([...exclude, ...state.rejectedCandidates]));
+  const reject = (i: ProposedIndex) => {
+    state.indexes = state.indexes.filter((x) => x !== i);
+    if (i.candidateKey) state.rejectedCandidates.add(i.candidateKey);
+  };
 
   // Gate 1 — the deterministic rewriter already emits the safest form it knows.
   if (d.lock.parseError) return { stop: `the patch does not parse: ${d.lock.parseError}` };
   if (d.lock.executionError) {
     const bad = state.indexes.find((i) => sameSql(i.sql, d.lock.executionError!.statement));
     if (bad?.origin === "advisor") {
-      state.indexes = state.indexes.filter((i) => i !== bad);
+      reject(bad);
       changes.push(`Removed ${bad.name}: it failed to build (${d.lock.executionError.error}).`);
     } else {
       return { stop: `statement fails during ${d.lock.executionError.phase}: ${d.lock.executionError.error} — no safe automatic alternative` };
@@ -322,7 +361,7 @@ export function nextProposal(inp: OptimizerInputs, prev: OptimizerState, last: {
   const onHot = (i: ProposedIndex) => inp.hotTables.has(i.table);
   if (bm.evaluated && !bm.writeOk) {
     const hotNow = state.indexes.filter(onHot);
-    const best = rankedCandidates(inp)[0];
+    const best = ranked()[0];
     const bestMs = best ? targetMs(inp, best.key) : null;
     // One measured composite that meets the read target at least as well as the current set is
     // strictly better on both axes: fewer indexes to maintain, same or faster reads.
@@ -374,6 +413,7 @@ export function nextProposal(inp: OptimizerInputs, prev: OptimizerState, last: {
       if (prefix && bestMs !== null && (bm.afterMs === null || bestMs <= bm.afterMs * 0.6)) {
         state.indexes = state.indexes.filter((x) => x !== cur);
         if (cur.origin === "user") state.dropped.set(cur.name, `superseded by ${best.name}, which starts with the same key${curKeys.length === 1 ? "" : "s"} (${curKeys.join(", ")}) and also serves ${best.queries.join(", ")}`);
+        else retarget(state, cur.name, best.name);
         state.indexes.push(fromCandidate(best));
         changes.push(`Upgraded ${cur.name} to ${best.name} (what-if ${t}: ${fmt(bestMs)} ms${writeNote(inp, best.key)}).`);
       }
@@ -381,13 +421,14 @@ export function nextProposal(inp: OptimizerInputs, prev: OptimizerState, last: {
     if (!changes.length) {
       const cur = state.indexes.filter(onHot);
       const width = (i: ProposedIndex) => i.columns.length;
-      const lighter = rankedCandidates(inp, new Set(cur.map((i) => i.candidateKey ?? ""))).find(
+      const lighter = ranked(cur.map((i) => i.candidateKey ?? "")).find(
         (c) => meetsTarget(inp, targetMs(inp, c.key), 1.1) && cur.every((i) => c.columns.length + c.include.length < width(i))
       );
       if (lighter && cur.length === 1) {
         const old = cur[0];
         state.indexes = state.indexes.filter((x) => x !== old);
         if (old.origin === "user") state.dropped.set(old.name, `replaced by the lighter ${lighter.name} to fit the ${budget}% write budget`);
+        else retarget(state, old.name, lighter.name);
         state.indexes.push(fromCandidate(lighter));
         changes.push(`Replaced ${old.name} with the lighter ${lighter.name} (what-if ${t}: ${fmt(targetMs(inp, lighter.key) ?? 0)} ms${writeNote(inp, lighter.key)}).`);
       } else {
@@ -397,21 +438,41 @@ export function nextProposal(inp: OptimizerInputs, prev: OptimizerState, last: {
   }
 
   if (bm.evaluated && !bm.readOk) {
-    const present = new Set(state.indexes.map((i) => i.candidateKey).filter(Boolean) as string[]);
-    const best = rankedCandidates(inp, present)[0];
+    const present = state.indexes.map((i) => i.candidateKey).filter(Boolean) as string[];
+    const best = ranked(present)[0];
     const bestMs = best ? targetMs(inp, best.key) : null;
     if (best && bestMs !== null && (bm.afterMs === null || bestMs < bm.afterMs * 0.8)) {
-      const sameTable = state.indexes.filter((i) => i.origin === "advisor" && i.table === best.table);
-      state.indexes = state.indexes.filter((i) => !sameTable.includes(i));
+      // The advisor indexes it replaces were measured on the patched schema and fell short.
+      for (const i of state.indexes.filter((x) => x.origin === "advisor" && x.table === best.table)) {
+        reject(i);
+        retarget(state, i.name, best.name);
+      }
       state.indexes.push(fromCandidate(best));
       changes.push(`Added ${best.name} for ${t} (what-if ${fmt(bestMs)} ms vs ${fmt(bm.afterMs ?? 0)} ms measured${writeNote(inp, best.key)}).`);
     } else if (!changes.length) {
-      return { stop: `no measured index candidate brings ${t} to ${inp.gates.minReadSpeedup}x` };
+      // Nothing stronger to try. An index this patch added that the gate measured as no help is
+      // dead weight on every write, so the next patch ships without it.
+      const noGain = bm.beforeMs !== null && bm.afterMs !== null && bm.afterMs >= bm.beforeMs * 0.95;
+      const usedByTarget = new Set(t ? bm.indexUsage[t] ?? [] : []);
+      const idle = state.indexes.filter((i) => i.origin !== "user" && (bm.unusedIndexes.includes(i.name) || (noGain && usedByTarget.has(i.name))));
+      if (!idle.length) return { stop: `no measured index candidate brings ${t} to ${inp.gates.minReadSpeedup}x` };
+      idle.forEach(reject);
+      changes.push(
+        `Removed ${idle.map((i) => i.name).join(", ")}: measured on the patched schema ${t} went ${fmt(bm.beforeMs ?? 0)} → ${fmt(bm.afterMs ?? 0)} ms, so ${idle.length === 1 ? "it does" : "they do"} not earn the write cost.`
+      );
     }
   }
 
   if (bm.evaluated && bm.regressions.length && !changes.length) {
-    return { stop: `READ regression on ${bm.regressions.map((r) => r.queryId).join(", ")} with no index to remove` };
+    // An index this patch added that the slower query's plan switched to is the cause.
+    const slowed = (i: ProposedIndex) => bm.regressions.filter((r) => (bm.indexUsage[r.queryId] ?? []).includes(i.name));
+    const suspects = state.indexes.filter((i) => i.origin !== "user" && slowed(i).length > 0);
+    if (!suspects.length) return { stop: `READ regression on ${bm.regressions.map((r) => r.queryId).join(", ")} with no index to remove` };
+    for (const s of suspects) {
+      const hit = slowed(s);
+      changes.push(`Removed ${s.name}: ${hit.map((r) => `${r.queryId} regressed ${fmt(r.beforeMs)} → ${fmt(r.afterMs)} ms`).join(", ")} once the plan switched to it.`);
+      reject(s);
+    }
   }
   if (!changes.length) return { stop: "no further deterministic remedy for the reported failure" };
 
@@ -421,7 +482,11 @@ export function nextProposal(inp: OptimizerInputs, prev: OptimizerState, last: {
       ? "Semantic correction: revert query rewrite"
       : changes.some((c) => c.startsWith("Added"))
         ? "Read-target correction: stronger index"
-        : "Correction";
+        : changes.some((c) => c.startsWith("Replaced"))
+          ? "Write-budget correction: lighter index"
+          : changes.some((c) => c.startsWith("Removed"))
+            ? "Read correction: remove an index that did not pay off"
+            : "Correction";
   const proposal = buildProposal(inp, state, last.proposal.iteration + 1, strategy, [`Self-correction after iteration ${last.proposal.iteration}: ${changes.join(" ")}`]);
   const repeat = state.history.find((h) => samePatch(h.proposal, proposal));
   if (repeat) return { stop: `the only remaining remedy would repeat iteration ${repeat.proposal.iteration}` };

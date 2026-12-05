@@ -1,5 +1,5 @@
 import { config } from "../config";
-import { Sandbox } from "../sandbox/client";
+import { Sandbox, type SandboxQueryError } from "../sandbox/client";
 import { SqlParseError, splitStatements, type SqlStatement } from "../sql/parser";
 import { WorkloadAnalyzer, type QueryAnalysis } from "../sql/analyze";
 import { parseWorkload, type WorkloadQuery } from "../sql/workload";
@@ -149,6 +149,12 @@ export class AuditLab {
       tables: new Set(diff.filter((c) => c.kind === "table_dropped").map((c) => (c as { table: string }).table)),
       columns: new Set(diff.filter((c) => c.kind === "column_dropped").map((c) => `${(c as { table: string }).table}.${(c as { column: string }).column}`)),
       dataTables,
+      enums: new Set(
+        diff
+          .filter((c): c is Extract<SchemaChange, { kind: "enum_changed" }> => c.kind === "enum_changed")
+          .filter((c) => c.from.length > 0 && c.from.every((label) => c.to.includes(label)))
+          .map((c) => c.name)
+      ),
     };
   }
 
@@ -193,14 +199,52 @@ export class AuditLab {
         detail: baseline.tables.map((t) => `${t.name}(${t.columns.map((c) => `${c.name} ${c.type}`).join(", ")})`).join("\n"),
       });
 
+      // A workload statement has to plan on the current schema or on the migrated one. One that
+      // plans on neither (a misspelled table, a $1 placeholder) is an input error, not a result.
+      const unplannable = new Map<string, SandboxQueryError | Error>();
+      for (const q of workload) {
+        try {
+          await sb.query(`EXPLAIN ${q.sql}`, [], { timeoutMs: 5_000 });
+        } catch (e) {
+          unplannable.set(q.id, e as Error);
+        }
+      }
+
       const p0 = performance.now();
-      const probe = await emptyProbe(sb, migration);
+      const probe = await emptyProbe(sb, migration, async () => {
+        for (const q of workload) {
+          if (!unplannable.has(q.id)) continue;
+          await sb.exec("SAVEPOINT sp_workload_check");
+          try {
+            await sb.query(`EXPLAIN ${q.sql}`, [], { timeoutMs: 5_000 });
+            unplannable.delete(q.id);
+          } catch (e) {
+            // 55P04: the statement uses an enum value this migration adds, which only becomes usable after commit.
+            if ((e as SandboxQueryError).code === "55P04") unplannable.delete(q.id);
+            else unplannable.set(q.id, e as Error);
+          } finally {
+            await sb.exec("ROLLBACK TO SAVEPOINT sp_workload_check").catch(() => undefined);
+          }
+        }
+      });
       if (!probe.ok || !probe.catalog) {
         const f = probe.failed;
         throw new AuditInputError(
           `Migration statement ${f ? f.index + 1 : "?"} fails against the schema: ${f?.error ?? "unknown error"}`,
           "migrationSql",
           { snippet: f?.sql.split("\n")[0]?.slice(0, 160) }
+        );
+      }
+      if (unplannable.size) {
+        const [id, err] = [...unplannable][0];
+        const q = workload.find((x) => x.id === id);
+        const placeholder = /there is no parameter \$\d+/i.test(err.message);
+        throw new AuditInputError(
+          `Workload query ${id} cannot run on this schema, before or after the migration: ${err.message}${
+            placeholder ? " — replace $1-style placeholders with literal values so the query can be executed and measured" : ""
+          }`,
+          "workloadSql",
+          { snippet: q?.sql.split(/\r?\n/)[0]?.slice(0, 160) }
         );
       }
       const changes = diffCatalogs(baseline, probe.catalog);

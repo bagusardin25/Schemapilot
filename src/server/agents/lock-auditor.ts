@@ -65,7 +65,9 @@ export async function runLockAuditor(ctx: LlmContext, lab: AuditLab, findings: L
   return agentCall(
     ctx,
     {
-      tier: "reasoning",
+      role: "lock_auditor",
+      // The findings are deterministic; the model only words their impact, so a fast model does.
+      tier: "fast",
       schema: AuditSchema,
       name: "LockImpact",
       description: "Production impact of lock hazards found by a deterministic classifier.",

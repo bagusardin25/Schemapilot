@@ -8,6 +8,7 @@ import { useGSAP } from "@gsap/react";
 import { ArrowRight, Check } from "lucide-react";
 import { Modal, ModalCloseButton } from "@/components/ui/Modal";
 import { getPresetById } from "@/lib/presets";
+import type { ExplainPlanNode } from "@/lib/types";
 
 gsap.registerPlugin(useGSAP, ScrollTrigger);
 
@@ -16,8 +17,26 @@ const FLASH = getPresetById("flash-sale-lock").report;
 const SAAS = getPresetById("saas-analytics-bottleneck").report;
 const LEDGER = getPresetById("fintech-ledger-migration").report;
 const SAAS_Q1 = SAAS.queryProofs.find((q) => q.type === "READ") ?? SAAS.queryProofs[0];
-const LEDGER_READ = LEDGER.queryProofs.find((q) => q.type === "READ") ?? LEDGER.queryProofs[0];
+// The ledger's EXPLAIN target: the query its recorded plans belong to.
+const LEDGER_READ =
+  LEDGER.queryProofs.find((q) => q.queryId === LEDGER.targetQueryId) ??
+  LEDGER.queryProofs.find((q) => q.type === "READ") ??
+  LEDGER.queryProofs[0];
 const LEDGER_BUDGET = LEDGER.writeBudgetPct ?? 75;
+/** "30k" for the 30,000 rows the ledger run seeded. */
+const LEDGER_ROWS_K = `${Math.round(LEDGER.rowsSeeded / 1000)}k`;
+
+/** The node of a recorded plan that reads the table ("Seq Scan", "Index Only Scan", …). */
+function scanNode(node: ExplainPlanNode): ExplainPlanNode | null {
+  if (/\bScan\b/.test(node.nodeType)) return node;
+  for (const child of node.children ?? []) {
+    const hit = scanNode(child);
+    if (hit) return hit;
+  }
+  return null;
+}
+const LEDGER_SCAN_BEFORE = scanNode(LEDGER.beforeExplainTree)?.nodeType ?? LEDGER.beforeExplainTree.nodeType;
+const LEDGER_SCAN_AFTER = scanNode(LEDGER.afterExplainTree)?.nodeType ?? LEDGER.afterExplainTree.nodeType;
 const FLASH_EXPAND = FLASH.expandMigrationSql
   .split("\n")
   .filter((l) => l.trim() && !l.trim().startsWith("--"))
@@ -43,7 +62,7 @@ const PROOF_GATES: GateModalItem[] = [
     number: "Gate 01",
     title: "Lock and zero-downtime safety",
     subtitle: "libpg-query AST lock classifier with live rollback replay",
-    metric: "0 ACCESS EXCLUSIVE locks",
+    metric: `${FLASH.remainingHazards ?? 0} blocking locks after the patch`,
     summary:
       "Inspects every DDL statement for table-locking operations and executes both Expand-Contract and Rollback scripts inside a clean ephemeral PGlite snapshot.",
     bullets: [
@@ -69,20 +88,20 @@ const PROOF_GATES: GateModalItem[] = [
     ],
     codeSnippet: `BEFORE: ${SAAS_Q1.beforeRows} rows · sha256 = ${SAAS_Q1.beforeHash.slice(0, 32)}
 AFTER:  ${SAAS_Q1.afterRows} rows · sha256 = ${SAAS_Q1.afterHash.slice(0, 32)}
-VERDICT: ${SAAS_Q1.matched ? "EXACT_MATCH (0.00% semantic drift)" : "MISMATCH"}`,
+VERDICT: ${SAAS_Q1.matched ? "EXACT_MATCH" : "MISMATCH"}`,
     ctaHref: "/playground?preset=saas-analytics-bottleneck",
   },
   {
     id: "gate-3",
     number: "Gate 03",
-    title: "50k-row EXPLAIN tradeoff",
+    title: `${LEDGER_ROWS_K}-row EXPLAIN tradeoff`,
     subtitle: "Read latency speedup against a write-amplification budget",
     metric: `${LEDGER.summary.speedupMultiplier}× read · ${LEDGER.summary.writeOverheadPct >= 0 ? "+" : ""}${LEDGER.summary.writeOverheadPct}% write`,
     summary:
       "Benchmarks the full Read + Write workload via median EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) after VACUUM ANALYZE on realistic skewed tables.",
     bullets: [
       "Seeds tens of thousands of skewed rows via generate_series() in under a second so the planner reflects production scale.",
-      "Verifies execution time drops and shared buffer reductions (Seq Scan -> Index Only Scan).",
+      `Verifies execution time drops and shared buffer reductions (${LEDGER_SCAN_BEFORE} -> ${LEDGER_SCAN_AFTER}).`,
       `Rejects over-indexing whenever per-row INSERT/UPDATE cost exceeds the +${LEDGER_BUDGET}% write budget.`,
     ],
     codeSnippet: `${pad(`${LEDGER_READ.queryId} READ:`, 10)}${LEDGER_READ.beforeMs}ms (${LEDGER_READ.beforeBuffers} buffers) -> ${LEDGER_READ.afterMs}ms (${LEDGER_READ.afterBuffers} buffers)  [${LEDGER.summary.speedupMultiplier}x FASTER]
@@ -96,11 +115,13 @@ function GateEvidence({ gateId }: { gateId: GateModalItem["id"] }) {
     return (
       <div>
         <div className="flex items-baseline justify-between gap-3 text-[13px]">
-          <span className="text-fg-subtle">Lock queue</span>
-          <span className="font-mono-code text-xs text-ok">0 ms blocked</span>
+          <span className="text-fg-subtle">Blocking locks</span>
+          <span className="font-mono-code text-xs text-ok">
+            {FLASH.summary.locksEliminated} → {FLASH.remainingHazards ?? 0}
+          </span>
         </div>
         <ol className="mt-3 grid grid-cols-3 gap-2">
-          {["Expand", "Validate", "Rollback"].map((step) => (
+          {["Expand", "Contract", "Rollback"].map((step) => (
             <li key={step} className="border-t border-fg-subtle pt-2 text-[13px] text-fg-muted">
               {step}
             </li>
@@ -134,14 +155,14 @@ function GateEvidence({ gateId }: { gateId: GateModalItem["id"] }) {
     <div className="space-y-3 text-[13px]">
       <div>
         <div className="flex items-baseline justify-between gap-3 text-fg-subtle">
-          <span>Seq scan</span>
+          <span>{LEDGER_SCAN_BEFORE}</span>
           <span className="font-mono-code text-xs">{LEDGER_READ.beforeMs} ms</span>
         </div>
         <div className="mt-1.5 h-px w-full bg-fg-subtle" />
       </div>
       <div>
         <div className="flex items-baseline justify-between gap-3 text-fg">
-          <span>Index scan</span>
+          <span>{LEDGER_SCAN_AFTER}</span>
           <span className="font-mono-code text-xs text-ok">{LEDGER_READ.afterMs} ms</span>
         </div>
         <div className="mt-1.5 h-px w-full bg-line">

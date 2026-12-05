@@ -13,3 +13,6 @@ out/
 .data/
 
 .vercel
+
+# Internal audit notes (weaknesses and reproduction cases); not for the public repository
+AUDIT_PROJECT.md

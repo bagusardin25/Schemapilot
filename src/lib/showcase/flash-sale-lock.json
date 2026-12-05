@@ -2,20 +2,20 @@
  "id": "rpt-flash-sale-01",
  "presetId": "flash-sale-lock",
  "title": "E-Commerce Flash Sale Lock Disaster",
- "createdAt": "2026-12-04T23:39:06.484Z",
+ "createdAt": "2026-12-05T12:35:19.122Z",
  "rowsSeeded": 55000,
  "iterations": 1,
  "maxIterations": 3,
  "primaryModel": "deterministic-engine",
  "fallbackTriggered": false,
- "totalDurationMs": 4602,
+ "totalDurationMs": 4568,
  "totalTokens": 0,
  "summary": {
-  "beforeReadMs": 5.253,
-  "afterReadMs": 0.241,
-  "speedupMultiplier": 21.8,
-  "bufferReductionPct": 94.4,
-  "writeOverheadPct": 31.1,
+  "beforeReadMs": 5.404,
+  "afterReadMs": 0.228,
+  "speedupMultiplier": 23.7,
+  "bufferReductionPct": 95,
+  "writeOverheadPct": 36,
   "locksEliminated": 3,
   "allGatesPassed": true
  },
@@ -28,7 +28,7 @@
    "impact": "ADD COLUMN needs ACCESS EXCLUSIVE on orders. The change itself is instant, but without lock_timeout the statement waits behind any long-running query and every new query on orders queues behind it (lock-queue outage). This table is on the workload's hot path.",
    "remediation": "SET lock_timeout = '2s' before the statement (retry on timeout) and keep it in its own short transaction.",
    "rule": "MISSING_LOCK_TIMEOUT",
-   "evidence": "3.71 ms in the sandbox on 50,000 rows"
+   "evidence": "3.83 ms in the sandbox on 50,000 rows"
   },
   {
    "id": "lh-2",
@@ -38,7 +38,7 @@
    "impact": "Adding CHECK chk_positive_total scans every row of orders while ACCESS EXCLUSIVE is held: all reads and writes on orders wait for the validation. This table is on the workload's hot path.",
    "remediation": "ADD CONSTRAINT ... NOT VALID (instant metadata change), then VALIDATE CONSTRAINT in a separate statement (SHARE UPDATE EXCLUSIVE — reads and writes continue).",
    "rule": "CONSTRAINT_VALIDATES_INLINE",
-   "evidence": "3.71 ms in the sandbox on 50,000 rows"
+   "evidence": "3.83 ms in the sandbox on 50,000 rows"
   },
   {
    "id": "lh-3",
@@ -48,7 +48,7 @@
    "impact": "Holds a SHARE lock on orders for the entire index build: every INSERT, UPDATE and DELETE on orders waits until it finishes. This table is on the workload's hot path.",
    "remediation": "Use CREATE INDEX CONCURRENTLY outside any transaction block; if a concurrent build fails, drop the INVALID index and retry.",
    "rule": "INDEX_NOT_CONCURRENT",
-   "evidence": "50 ms in the sandbox on 50,000 rows"
+   "evidence": "46 ms in the sandbox on 50,000 rows"
   }
  ],
  "beforeMigrationSql": "-- DANGEROUS PR #418 Migration (Blocks Checkout Writes!)\nALTER TABLE orders\n  ADD COLUMN fulfillment_region TEXT NOT NULL DEFAULT 'us-east',\n  ADD CONSTRAINT chk_positive_total CHECK (total_cents > 0);\n\nCREATE INDEX idx_orders_status_created\n  ON orders (status, created_at);",
@@ -57,26 +57,26 @@
  "rollbackSql": "-- Drop new indexes first (CONCURRENTLY, outside transactions)\nDROP INDEX CONCURRENTLY IF EXISTS idx_orders_status_created;\n\n-- Revert schema changes (instant metadata operations)\nSET lock_timeout = '2s';\n\nALTER TABLE orders DROP CONSTRAINT IF EXISTS chk_positive_total;\n\nALTER TABLE orders DROP COLUMN IF EXISTS fulfillment_region;\n\nRESET lock_timeout;",
  "beforeExplainTree": {
   "nodeType": "GroupAggregate",
-  "actualTimeMs": 5.232,
+  "actualTimeMs": 5.381,
   "actualRows": 2,
-  "sharedHitBlocks": 549,
+  "sharedHitBlocks": 626,
   "sharedReadBlocks": 0,
   "severity": "warning",
   "children": [
    {
     "nodeType": "Sort (quicksort)",
-    "actualTimeMs": 5.162,
+    "actualTimeMs": 5.303,
     "actualRows": 311,
-    "sharedHitBlocks": 549,
+    "sharedHitBlocks": 626,
     "sharedReadBlocks": 0,
     "severity": "warning",
     "children": [
      {
       "nodeType": "Seq Scan",
       "relation": "orders",
-      "actualTimeMs": 5.013,
+      "actualTimeMs": 5.119,
       "actualRows": 311,
-      "sharedHitBlocks": 549,
+      "sharedHitBlocks": 626,
       "sharedReadBlocks": 0,
       "filter": "Filter: ((status = ANY ('{pending_payment,processing}'::text[])) AND (created_at >= (now() - '14 days'::interval))) · Rows Removed by Filter: 49689",
       "severity": "danger"
@@ -87,7 +87,7 @@
  },
  "afterExplainTree": {
   "nodeType": "HashAggregate",
-  "actualTimeMs": 0.224,
+  "actualTimeMs": 0.209,
   "actualRows": 2,
   "sharedHitBlocks": 31,
   "sharedReadBlocks": 0,
@@ -96,7 +96,7 @@
    {
     "nodeType": "Bitmap Heap Scan",
     "relation": "orders",
-    "actualTimeMs": 0.113,
+    "actualTimeMs": 0.122,
     "actualRows": 311,
     "sharedHitBlocks": 31,
     "sharedReadBlocks": 0,
@@ -106,7 +106,7 @@
      {
       "nodeType": "Bitmap Index Scan",
       "indexName": "idx_orders_status_created",
-      "actualTimeMs": 0.034,
+      "actualTimeMs": 0.035,
       "actualRows": 311,
       "sharedHitBlocks": 9,
       "sharedReadBlocks": 0,
@@ -128,7 +128,7 @@
    "afterHash": "b9aae7d641c1123ec6dcdcb29fd9332c7eb45e687495d6270d47a4af139f7652",
    "matched": true,
    "beforeMs": 0.0046,
-   "afterMs": 0.006,
+   "afterMs": 0.0063,
    "beforeBuffers": 4,
    "afterBuffers": 7,
    "method": "write receipt: success + affected rows (SHA-256) · latency: per-row executor cost of a 500-row batched replay (mean of the fastest 3 of 9), bracketed before / after / after-rollback in the same sandbox"
@@ -139,14 +139,14 @@
    "type": "READ",
    "beforeRows": 49,
    "afterRows": 49,
-   "beforeHash": "aab8c13454cd9ab3be3febf8003ffbf620851893878b3019bc75755ed1e1be20",
-   "afterHash": "aab8c13454cd9ab3be3febf8003ffbf620851893878b3019bc75755ed1e1be20",
+   "beforeHash": "c881628eabe025f91882b3820839c6c54d66635d44ba3a9a22cf3880af99a170",
+   "afterHash": "c881628eabe025f91882b3820839c6c54d66635d44ba3a9a22cf3880af99a170",
    "matched": true,
-   "beforeMs": 3.381,
-   "afterMs": 0.087,
-   "beforeBuffers": 549,
+   "beforeMs": 4.119,
+   "afterMs": 0.091,
+   "beforeBuffers": 626,
    "afterBuffers": 15,
-   "method": "SHA-256 of canonical rows (migration as written vs patch) · latency: median of 3 EXPLAIN ANALYZE"
+   "method": "SHA-256 of canonical rows (migration as written vs patch) · latency: median of 3 EXPLAIN ANALYZE, before and after the patch in the same sandbox"
   },
   {
    "queryId": "Q2",
@@ -157,18 +157,18 @@
    "beforeHash": "42e01706f47e99b5bbb89d2a040ecb8c7601c55846ab64111f5597e8eb54c9a8",
    "afterHash": "42e01706f47e99b5bbb89d2a040ecb8c7601c55846ab64111f5597e8eb54c9a8",
    "matched": true,
-   "beforeMs": 5.253,
-   "afterMs": 0.241,
-   "beforeBuffers": 549,
+   "beforeMs": 5.404,
+   "afterMs": 0.228,
+   "beforeBuffers": 626,
    "afterBuffers": 31,
-   "method": "SHA-256 of canonical rows (migration as written vs patch) · latency: median of 3 EXPLAIN ANALYZE"
+   "method": "SHA-256 of canonical rows (migration as written vs patch) · latency: median of 3 EXPLAIN ANALYZE, before and after the patch in the same sandbox"
   }
  ],
- "prReviewMarkdown": "## SchemaPilot Verified Audit — PR #418\n\n> **Status:** VERIFIED PASS (all 3 deterministic gates passed in iteration 1)\n> **Sandbox:** Ephemeral PostgreSQL (`PGlite`) · **55,000 seeded rows** · deterministic engine (no LLM)\n\nThe migration as written takes 3 blocking locks (MISSING_LOCK_TIMEOUT, CONSTRAINT_VALIDATES_INLINE, INDEX_NOT_CONCURRENT). The patch passed all three deterministic gates in iteration 1: on 55,000 seeded rows Q2 went from 5.25 ms to 0.24 ms (21.8x, 94.4% fewer buffers) with +31.1% per-row write cost (budget 75%), every result set identical by SHA-256, and a tested rollback.\n\n### Proof Metrics\n| Metric | Before | After | Delta |\n| :--- | ---: | ---: | ---: |\n| Target read (`Q2`) | `5.25 ms` | `0.24 ms` | **21.8x faster** |\n| Shared buffers (`Q2`) | `549 blocks` | `31 blocks` | **−94.4%** |\n| Write cost per row (`W1`) | `4.6 µs` | `6 µs` | **+31.1% (budget 75%)** |\n| Result set SHA-256 (`Q2`) | `42e01706f4…` | `42e01706f4…` | **2/2 READ sets identical** |\n| Blocking lock hazards | `3` | `0` | **zero-downtime safe** |\n\n### Gates (iteration 1)\n- ✅ **Gate 1 · Lock & Rollback** — 0 blocking hazards · expand → contract → rollback executed live (9 statements, no table rewrite) · rollback restored the baseline schema and data\n- ✅ **Gate 2 · SHA-256 Equivalence** — 2/2 READ result sets identical (SHA-256, vs migration as written) · 2 table fingerprints match · 1 WRITE compatible\n- ✅ **Gate 3 · Read/Write Benchmark** — Q2 5.25 → 0.24 ms (21.8x) · buffers −94.4% · write +31.1% (budget 75%)\n\n### Lock hazards in the migration as written\n- **MISSING_LOCK_TIMEOUT** (high, blocking) — `ALTER TABLE orders ADD COLUMN fulfillment_region TEXT NOT NULL DEFAULT 'us-east'` → SET lock_timeout = '2s' before the statement (retry on timeout) and keep it in its own short transaction.\n- **CONSTRAINT_VALIDATES_INLINE** (critical, blocking) — `ALTER TABLE orders ADD CONSTRAINT chk_positive_total CHECK (total_cents > 0)` → ADD CONSTRAINT ... NOT VALID (instant metadata change), then VALIDATE CONSTRAINT in a separate statement (SHARE UPDATE EXCLUSIVE — reads and writes continue).\n- **INDEX_NOT_CONCURRENT** (critical, blocking) — `CREATE INDEX idx_orders_status_created ON orders (status, created_at)` → Use CREATE INDEX CONCURRENTLY outside any transaction block; if a concurrent build fails, drop the INVALID index and retry.\n\n### Rollout\n1. Run Phase 1 (expand) during normal traffic: every statement waits at most 2 s for its lock (lock_timeout), so retry on timeout instead of queueing traffic.\n2. Run Phase 3 (validate & contract): VALIDATE CONSTRAINT takes SHARE UPDATE EXCLUSIVE, so reads and writes continue.\n3. Build indexes with CREATE INDEX CONCURRENTLY outside any transaction block, then confirm pg_index.indisvalid and rebuild any INVALID index.\n4. Keep rollback.sql at hand: it was executed in the sandbox and restored the baseline schema and data.\n\n<details><summary>Patch SQL (expand · contract · rollback)</summary>\n\n```sql\n-- EXPAND\n-- Phase 1 · EXPAND: instant, metadata-only changes; each waits at most 2s for its lock\nSET lock_timeout = '2s';\n\nALTER TABLE orders ADD COLUMN fulfillment_region TEXT NOT NULL DEFAULT 'us-east';\n\nALTER TABLE orders ADD CONSTRAINT chk_positive_total CHECK (total_cents > 0) NOT VALID;\n\nRESET lock_timeout;\n\n-- Index builds: CONCURRENTLY, outside any transaction block (writes keep flowing)\n-- From the migration (now CONCURRENTLY, outside any transaction)\nCREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_status_created\n  ON orders (status, created_at);\n\n-- CONTRACT\n-- Phase 3 · VALIDATE & CONTRACT: VALIDATE takes SHARE UPDATE EXCLUSIVE (reads/writes continue)\nSET lock_timeout = '2s';\n\nALTER TABLE orders VALIDATE CONSTRAINT chk_positive_total;\n\nRESET lock_timeout;\n\n-- Refresh planner statistics\nANALYZE orders;\n```\n\n```sql\n-- ROLLBACK\n-- Drop new indexes first (CONCURRENTLY, outside transactions)\nDROP INDEX CONCURRENTLY IF EXISTS idx_orders_status_created;\n\n-- Revert schema changes (instant metadata operations)\nSET lock_timeout = '2s';\n\nALTER TABLE orders DROP CONSTRAINT IF EXISTS chk_positive_total;\n\nALTER TABLE orders DROP COLUMN IF EXISTS fulfillment_region;\n\nRESET lock_timeout;\n```\n\n</details>\n\n_Generated by SchemaPilot. Every number above was measured in an ephemeral PostgreSQL sandbox; none was written by a language model._",
+ "prReviewMarkdown": "## SchemaPilot Verified Audit — PR #418\n\n> **Status:** VERIFIED PASS (all 3 deterministic gates passed in iteration 1)\n> **Sandbox:** Ephemeral PostgreSQL (`PGlite`) · **55,000 seeded rows** · deterministic engine (no LLM)\n\nThe migration as written takes 3 blocking locks (MISSING_LOCK_TIMEOUT, CONSTRAINT_VALIDATES_INLINE, INDEX_NOT_CONCURRENT). The patch passed all three deterministic gates in iteration 1: on 55,000 seeded rows Q2 went from 5.4 ms to 0.23 ms (23.7x, 95% fewer buffers) with +36% per-row write cost (budget 75%), every result set identical by SHA-256, and a tested rollback.\n\n### Proof Metrics\n| Metric | Before | After | Delta |\n| :--- | ---: | ---: | ---: |\n| Target read (`Q2`) | `5.4 ms` | `0.23 ms` | **23.7x faster** |\n| Shared buffers (`Q2`) | `626 blocks` | `31 blocks` | **−95%** |\n| Write cost per row (`W1`) | `4.6 µs` | `6.3 µs` | **+36% (budget 75%)** |\n| Result set SHA-256 (`Q2`) | `42e01706f4…` | `42e01706f4…` | **2/2 READ sets identical** |\n| Blocking lock hazards | `3` | `0` | **zero-downtime safe** |\n\n### Gates (iteration 1)\n- ✅ **Gate 1 · Lock & Rollback** — 0 blocking hazards · expand → contract → rollback executed live (9 statements, no table rewrite) · rollback restored the baseline schema and data\n- ✅ **Gate 2 · SHA-256 Equivalence** — 2/2 READ result sets identical (SHA-256, vs migration as written) · 2 table fingerprints match · 1 WRITE compatible\n- ✅ **Gate 3 · Read/Write Benchmark** — Q2 5.4 → 0.23 ms (23.7x) · buffers −95% · write +36% (budget 75%)\n\n### Lock hazards in the migration as written\n- **MISSING_LOCK_TIMEOUT** (high, blocking) — `ALTER TABLE orders ADD COLUMN fulfillment_region TEXT NOT NULL DEFAULT 'us-east'` → SET lock_timeout = '2s' before the statement (retry on timeout) and keep it in its own short transaction.\n- **CONSTRAINT_VALIDATES_INLINE** (critical, blocking) — `ALTER TABLE orders ADD CONSTRAINT chk_positive_total CHECK (total_cents > 0)` → ADD CONSTRAINT ... NOT VALID (instant metadata change), then VALIDATE CONSTRAINT in a separate statement (SHARE UPDATE EXCLUSIVE — reads and writes continue).\n- **INDEX_NOT_CONCURRENT** (critical, blocking) — `CREATE INDEX idx_orders_status_created ON orders (status, created_at)` → Use CREATE INDEX CONCURRENTLY outside any transaction block; if a concurrent build fails, drop the INVALID index and retry.\n\n### Rollout\n1. Run Phase 1 (expand) during normal traffic: every statement waits at most 2 s for its lock (lock_timeout), so retry on timeout instead of queueing traffic.\n2. Let the CREATE INDEX CONCURRENTLY builds finish outside any transaction block, then confirm pg_index.indisvalid and rebuild any INVALID index before going on.\n3. Run Phase 3 (validate & contract): VALIDATE CONSTRAINT takes SHARE UPDATE EXCLUSIVE, so reads and writes continue.\n4. Keep rollback.sql at hand: it was executed in the sandbox and restored the baseline schema and data.\n\n<details><summary>Patch SQL (expand · contract · rollback)</summary>\n\n```sql\n-- EXPAND\n-- Phase 1 · EXPAND: instant, metadata-only changes; each waits at most 2s for its lock\nSET lock_timeout = '2s';\n\nALTER TABLE orders ADD COLUMN fulfillment_region TEXT NOT NULL DEFAULT 'us-east';\n\nALTER TABLE orders ADD CONSTRAINT chk_positive_total CHECK (total_cents > 0) NOT VALID;\n\nRESET lock_timeout;\n\n-- Index builds: CONCURRENTLY, outside any transaction block (writes keep flowing)\n-- From the migration (now CONCURRENTLY, outside any transaction)\nCREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_status_created\n  ON orders (status, created_at);\n\n-- CONTRACT\n-- Phase 3 · VALIDATE & CONTRACT: VALIDATE takes SHARE UPDATE EXCLUSIVE (reads/writes continue)\nSET lock_timeout = '2s';\n\nALTER TABLE orders VALIDATE CONSTRAINT chk_positive_total;\n\nRESET lock_timeout;\n\n-- Refresh planner statistics\nANALYZE orders;\n```\n\n```sql\n-- ROLLBACK\n-- Drop new indexes first (CONCURRENTLY, outside transactions)\nDROP INDEX CONCURRENTLY IF EXISTS idx_orders_status_created;\n\n-- Revert schema changes (instant metadata operations)\nSET lock_timeout = '2s';\n\nALTER TABLE orders DROP CONSTRAINT IF EXISTS chk_positive_total;\n\nALTER TABLE orders DROP COLUMN IF EXISTS fulfillment_region;\n\nRESET lock_timeout;\n```\n\n</details>\n\n_Generated by SchemaPilot. Every number above was measured in an ephemeral PostgreSQL sandbox; none was written by a language model._",
  "traceLogs": [
   {
    "id": "ev-4",
-   "timestamp": "00:01.30",
+   "timestamp": "00:01.39",
    "stage": "profiling",
    "agent": "ProfilerAgent",
    "tool": "schema_introspect",
@@ -179,7 +179,7 @@
   },
   {
    "id": "ev-5",
-   "timestamp": "00:01.31",
+   "timestamp": "00:01.40",
    "stage": "profiling",
    "agent": "ProfilerAgent",
    "tool": "migration_probe",
@@ -189,7 +189,7 @@
   },
   {
    "id": "ev-6",
-   "timestamp": "00:01.32",
+   "timestamp": "00:01.41",
    "stage": "profiling",
    "agent": "ProfilerAgent",
    "model": "deterministic-engine",
@@ -199,83 +199,83 @@
   },
   {
    "id": "ev-10",
-   "timestamp": "00:01.89",
+   "timestamp": "00:01.95",
    "stage": "seeding",
    "agent": "SeederAgent",
    "tool": "pglite_exec",
-   "durationMs": 573,
+   "durationMs": 548,
    "status": "ok",
-   "message": "Seeded 55,000 rows across 2 tables in 482 ms with generate_series (deterministic generator), then VACUUM ANALYZE",
+   "message": "Seeded 55,000 rows across 2 tables in 468 ms with generate_series (deterministic generator), then VACUUM ANALYZE",
    "detail": "customers 5,000 rows — tier: standard 81.3% · pro 7.7% · enterprise 6% · free 4.9%; created_at: last 365 days, ascending with insertion order, quiet windows at 7d/14d\norders 50,000 rows — customer_id: → customers.id (skewed hot keys); status: pending_payment 6% · processing 9% · completed 27.3% · shipped 19.5% · cancelled 15.2% · refunded 12.4%; currency: USD 78.1% · EUR 7.4% · SGD 5.8% · GBP 4.7% · IDR 4%; total_cents: 100–100,000 (skewed low)"
   },
   {
    "id": "ev-14",
-   "timestamp": "00:02.01",
+   "timestamp": "00:02.07",
    "stage": "baseline",
    "agent": "BenchmarkEngine",
    "tool": "pglite_explain",
-   "durationMs": 120,
+   "durationMs": 117,
    "status": "ok",
-   "message": "Baseline on 55,000 rows: Q1 3.38 ms (Limit) · Q2 5.25 ms (GroupAggregate) · W1 4.8 µs/row · target Q2",
+   "message": "Baseline on 55,000 rows: Q1 3.32 ms (Limit) · Q2 5.51 ms (GroupAggregate) · W1 4.7 µs/row · target Q2",
    "detail": "Q1: Limit ← Sort (quicksort) ← Seq Scan on orders · 549 buffers\nQ2: GroupAggregate ← Sort (quicksort) ← Seq Scan on orders · 549 buffers"
   },
   {
    "id": "ev-15",
-   "timestamp": "00:02.66",
+   "timestamp": "00:02.72",
    "stage": "baseline",
    "agent": "BenchmarkEngine",
    "tool": "pglite_exec",
-   "durationMs": 651,
+   "durationMs": 653,
    "status": "ok",
    "message": "Snapshot of the seeded baseline (8.0 MB): every candidate patch is verified in a fresh sandbox restored from it"
   },
   {
    "id": "ev-16",
-   "timestamp": "00:02.79",
-   "stage": "baseline",
-   "agent": "BenchmarkEngine",
-   "tool": "pglite_explain",
-   "durationMs": 107,
-   "status": "ok",
-   "message": "What-if migration's own indexes: Q2 5.25 → 0.25 ms via idx_orders_status_created · rolled back",
-   "detail": "CREATE INDEX idx_orders_status_created ON orders (status, created_at)"
-  },
-  {
-   "id": "ev-17",
-   "timestamp": "00:02.89",
+   "timestamp": "00:02.85",
    "stage": "baseline",
    "agent": "BenchmarkEngine",
    "tool": "pglite_explain",
    "durationMs": 104,
    "status": "ok",
-   "message": "What-if idx_orders_status_created_at: Q2 5.25 → 0.15 ms via idx_orders_status_created_at · rolled back",
+   "message": "What-if migration's own indexes: Q2 5.51 → 0.25 ms via idx_orders_status_created · rolled back",
+   "detail": "CREATE INDEX idx_orders_status_created ON orders (status, created_at)"
+  },
+  {
+   "id": "ev-17",
+   "timestamp": "00:02.95",
+   "stage": "baseline",
+   "agent": "BenchmarkEngine",
+   "tool": "pglite_explain",
+   "durationMs": 103,
+   "status": "ok",
+   "message": "What-if idx_orders_status_created_at: Q2 5.51 → 0.16 ms via idx_orders_status_created_at · rolled back",
    "detail": "CREATE INDEX idx_orders_status_created_at ON orders (status, created_at) INCLUDE (id, customer_id, total_cents)"
   },
   {
    "id": "ev-18",
-   "timestamp": "00:02.94",
+   "timestamp": "00:03.00",
    "stage": "baseline",
    "agent": "BenchmarkEngine",
    "tool": "write_benchmark",
-   "durationMs": 48,
+   "durationMs": 43,
    "status": "ok",
-   "message": "What-if write cost per row: migration's own indexes +31.6% · idx_orders_status_created_at +34.7%",
+   "message": "What-if write cost per row: migration's own indexes +36.1% · idx_orders_status_created_at +45.1%",
    "detail": "Each candidate set is built inside a transaction and the workload's writes are replayed (batched, inside savepoints) before ROLLBACK; the baseline is the cheaper of the measurements taken before and after the what-if phase."
   },
   {
    "id": "ev-21",
-   "timestamp": "00:03.00",
+   "timestamp": "00:03.05",
    "stage": "lock_audit",
    "agent": "LockAuditorAgent",
    "tool": "migration_probe",
-   "durationMs": 58,
+   "durationMs": 53,
    "status": "ok",
-   "message": "Replayed the migration as written on 55,000 rows: 2 statements in 58 ms",
-   "detail": "4ms  ALTER TABLE orders ADD COLUMN fulfillment_region TEXT NOT NULL DEFAULT 'us-east', ADD CONSTRAINT chk\n50ms  CREATE INDEX idx_orders_status_created ON orders (status, created_at)"
+   "message": "Replayed the migration as written on 55,000 rows: 2 statements in 53 ms",
+   "detail": "4ms  ALTER TABLE orders ADD COLUMN fulfillment_region TEXT NOT NULL DEFAULT 'us-east', ADD CONSTRAINT chk\n46ms  CREATE INDEX idx_orders_status_created ON orders (status, created_at)"
   },
   {
    "id": "ev-22",
-   "timestamp": "00:03.10",
+   "timestamp": "00:03.14",
    "stage": "lock_audit",
    "agent": "LockAuditorAgent",
    "tool": "ast_lock_scan",
@@ -285,7 +285,7 @@
   },
   {
    "id": "ev-23",
-   "timestamp": "00:03.10",
+   "timestamp": "00:03.14",
    "stage": "lock_audit",
    "agent": "LockAuditorAgent",
    "model": "deterministic-engine",
@@ -295,39 +295,39 @@
   },
   {
    "id": "ev-27",
-   "timestamp": "00:03.10",
+   "timestamp": "00:03.15",
    "stage": "optimizing",
    "agent": "OptimizerAgent",
    "model": "deterministic-engine",
    "status": "info",
    "message": "Iteration 1: Intent-preserving zero-downtime rewrite · 1 index (idx_orders_status_created)",
-   "detail": "What-if on the seeded data: the migration's own index bring Q2 from 5.25 to 0.25 ms — kept as written, built CONCURRENTLY."
+   "detail": "What-if on the seeded data: the migration's own index bring Q2 from 5.51 to 0.25 ms — kept as written, built CONCURRENTLY."
   },
   {
    "id": "ev-29",
-   "timestamp": "00:04.18",
+   "timestamp": "00:04.17",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "pglite_exec",
-   "durationMs": 119,
+   "durationMs": 79,
    "status": "ok",
-   "message": "expand applied: 5 statements in 119 ms",
-   "detail": "0ms  SET lock_timeout = '2s'\n10ms  ALTER TABLE orders ADD COLUMN fulfillment_region TEXT NOT NULL DEFAULT 'us-east'\n1ms  ALTER TABLE orders ADD CONSTRAINT chk_positive_total CHECK (total_cents > 0) NOT VALID\n0ms  RESET lock_timeout\n100ms  CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_status_created ON orders (status, crea…"
+   "message": "expand applied: 5 statements in 79 ms",
+   "detail": "0ms  SET lock_timeout = '2s'\n9ms  ALTER TABLE orders ADD COLUMN fulfillment_region TEXT NOT NULL DEFAULT 'us-east'\n1ms  ALTER TABLE orders ADD CONSTRAINT chk_positive_total CHECK (total_cents > 0) NOT VALID\n0ms  RESET lock_timeout\n60ms  CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_status_created ON orders (status, crea…"
   },
   {
    "id": "ev-30",
-   "timestamp": "00:04.27",
+   "timestamp": "00:04.24",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "pglite_exec",
-   "durationMs": 82,
+   "durationMs": 74,
    "status": "ok",
-   "message": "contract applied: 4 statements in 82 ms",
-   "detail": "0ms  SET lock_timeout = '2s'\n4ms  ALTER TABLE orders VALIDATE CONSTRAINT chk_positive_total\n1ms  RESET lock_timeout\n72ms  ANALYZE orders"
+   "message": "contract applied: 4 statements in 74 ms",
+   "detail": "0ms  SET lock_timeout = '2s'\n4ms  ALTER TABLE orders VALIDATE CONSTRAINT chk_positive_total\n0ms  RESET lock_timeout\n66ms  ANALYZE orders"
   },
   {
    "id": "ev-31",
-   "timestamp": "00:04.27",
+   "timestamp": "00:04.24",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "ast_lock_scan",
@@ -337,59 +337,59 @@
   },
   {
    "id": "ev-32",
-   "timestamp": "00:04.30",
+   "timestamp": "00:04.27",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "schema_introspect",
-   "durationMs": 17,
+   "durationMs": 15,
    "status": "ok",
    "message": "Schema intent covered: 3 changes of the migration present"
   },
   {
    "id": "ev-33",
-   "timestamp": "00:04.39",
+   "timestamp": "00:04.37",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "rowset_hash",
-   "durationMs": 90,
+   "durationMs": 98,
    "status": "ok",
    "message": "Hashed 2 READ result sets and 2 table fingerprints on the patched sandbox"
   },
   {
    "id": "ev-34",
-   "timestamp": "00:04.40",
+   "timestamp": "00:04.38",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "pglite_explain",
    "durationMs": 6,
    "status": "ok",
-   "message": "Q1 3.38→0.09 ms (Limit) · Q2 5.25→0.24 ms (HashAggregate)",
+   "message": "Q1 4.12→0.09 ms (Limit) · Q2 5.4→0.23 ms (HashAggregate)",
    "detail": "Q1: Limit ← Sort (quicksort) ← Bitmap Heap Scan on orders ← Bitmap Index Scan using idx_orders_status_created\nQ2: HashAggregate ← Bitmap Heap Scan on orders ← Bitmap Index Scan using idx_orders_status_created"
   },
   {
    "id": "ev-35",
-   "timestamp": "00:04.54",
+   "timestamp": "00:04.52",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "rollback_test",
-   "durationMs": 94,
+   "durationMs": 84,
    "status": "ok",
    "message": "Rollback restored the baseline schema and 2 table fingerprints exactly"
   },
   {
    "id": "ev-36",
-   "timestamp": "00:04.60",
+   "timestamp": "00:04.57",
    "stage": "verifying",
    "agent": "Gates · Iter 1",
    "tool": "write_benchmark",
    "durationMs": 197,
    "status": "ok",
-   "message": "W1 +31.1% per row (4.6→6 µs) · budget 75%",
-   "detail": "W1: before 2.69 ms (batched) · after 3.00 ms (batched) · after rollback 2.29 ms (batched)"
+   "message": "W1 +36% per row (4.6→6.3 µs) · budget 75%",
+   "detail": "W1: before 2.74 ms (batched) · after 3.14 ms (batched) · after rollback 2.31 ms (batched)"
   },
   {
    "id": "ev-37",
-   "timestamp": "00:04.60",
+   "timestamp": "00:04.57",
    "stage": "verifying",
    "agent": "Gate 1 · Lock & Rollback",
    "status": "ok",
@@ -397,7 +397,7 @@
   },
   {
    "id": "ev-38",
-   "timestamp": "00:04.60",
+   "timestamp": "00:04.57",
    "stage": "verifying",
    "agent": "Gate 2 · SHA-256 Equivalence",
    "status": "ok",
@@ -405,29 +405,29 @@
   },
   {
    "id": "ev-39",
-   "timestamp": "00:04.60",
+   "timestamp": "00:04.57",
    "stage": "verifying",
    "agent": "Gate 3 · Read/Write Benchmark",
    "status": "ok",
-   "message": "PASS (Iter 1): Q2 5.25 → 0.24 ms (21.8x) · buffers −94.4% · write +31.1% (budget 75%)"
+   "message": "PASS (Iter 1): Q2 5.4 → 0.23 ms (23.7x) · buffers −95% · write +36% (budget 75%)"
   },
   {
    "id": "ev-44",
-   "timestamp": "00:04.60",
+   "timestamp": "00:04.57",
    "stage": "synthesizing",
    "agent": "SynthesisAgent",
    "model": "deterministic-engine",
    "status": "info",
-   "message": "The migration as written takes 3 blocking locks (MISSING_LOCK_TIMEOUT, CONSTRAINT_VALIDATES_INLINE, INDEX_NOT_CONCURRENT). The patch passed all three deterministic gates in iteration 1: on 55,000 seeded rows Q2 went from 5.25 ms to 0.24 ms (21.8x, 94.4% fewer buffers) with +31.1% per-row write cost (budget 75%), every result set identical by SHA-256, and a tested rollback.",
-   "detail": "Rollout:\n1. Run Phase 1 (expand) during normal traffic: every statement waits at most 2 s for its lock (lock_timeout), so retry on timeout instead of queueing traffic.\n2. Run Phase 3 (validate & contract): VALIDATE CONSTRAINT takes SHARE UPDATE EXCLUSIVE, so reads and writes continue.\n3. Build indexes with CREATE INDEX CONCURRENTLY outside any transaction block, then confirm pg_index.indisvalid and rebuild any INVALID index.\n4. Keep rollback.sql at hand: it was executed in the sandbox and restored the baseline schema and data."
+   "message": "The migration as written takes 3 blocking locks (MISSING_LOCK_TIMEOUT, CONSTRAINT_VALIDATES_INLINE, INDEX_NOT_CONCURRENT). The patch passed all three deterministic gates in iteration 1: on 55,000 seeded rows Q2 went from 5.4 ms to 0.23 ms (23.7x, 95% fewer buffers) with +36% per-row write cost (budget 75%), every result set identical by SHA-256, and a tested rollback.",
+   "detail": "Rollout:\n1. Run Phase 1 (expand) during normal traffic: every statement waits at most 2 s for its lock (lock_timeout), so retry on timeout instead of queueing traffic.\n2. Let the CREATE INDEX CONCURRENTLY builds finish outside any transaction block, then confirm pg_index.indisvalid and rebuild any INVALID index before going on.\n3. Run Phase 3 (validate & contract): VALIDATE CONSTRAINT takes SHARE UPDATE EXCLUSIVE, so reads and writes continue.\n4. Keep rollback.sql at hand: it was executed in the sandbox and restored the baseline schema and data."
   },
   {
    "id": "ev-46",
-   "timestamp": "00:04.61",
+   "timestamp": "00:04.57",
    "stage": "synthesizing",
    "agent": "SynthesisAgent",
    "status": "ok",
-   "message": "VERIFIED PASS in 1 iteration(s): 21.8x read speedup, write +31.1%. Report: /reports/rpt-flash-sale-01"
+   "message": "VERIFIED PASS in 1 iteration(s): 23.7x read speedup, write +36%. Report: /reports/rpt-flash-sale-01"
   }
  ],
  "status": "verified",
@@ -442,8 +442,8 @@
   "deterministic-engine"
  ],
  "prUrl": "https://github.com/acme-commerce/checkout-api/pull/418",
- "executiveSummary": "The migration as written takes 3 blocking locks (MISSING_LOCK_TIMEOUT, CONSTRAINT_VALIDATES_INLINE, INDEX_NOT_CONCURRENT). The patch passed all three deterministic gates in iteration 1: on 55,000 seeded rows Q2 went from 5.25 ms to 0.24 ms (21.8x, 94.4% fewer buffers) with +31.1% per-row write cost (budget 75%), every result set identical by SHA-256, and a tested rollback.",
- "rationale": "What-if on the seeded data: the migration's own index bring Q2 from 5.25 to 0.25 ms — kept as written, built CONCURRENTLY.",
+ "executiveSummary": "The migration as written takes 3 blocking locks (MISSING_LOCK_TIMEOUT, CONSTRAINT_VALIDATES_INLINE, INDEX_NOT_CONCURRENT). The patch passed all three deterministic gates in iteration 1: on 55,000 seeded rows Q2 went from 5.4 ms to 0.23 ms (23.7x, 95% fewer buffers) with +36% per-row write cost (budget 75%), every result set identical by SHA-256, and a tested rollback.",
+ "rationale": "What-if on the seeded data: the migration's own index bring Q2 from 5.51 to 0.25 ms — kept as written, built CONCURRENTLY.",
  "gates": [
   {
    "gate": "lock_safety",
@@ -463,6 +463,7 @@
    "reason": "2/2 READ result sets identical (SHA-256, vs migration as written) · 2 table fingerprints match · 1 WRITE compatible",
    "metrics": {
     "readsMatched": 2,
+    "readsBrokenByMigration": 0,
     "readsTotal": 2,
     "tablesCompared": 2,
     "writesCompatible": 1
@@ -471,15 +472,18 @@
   {
    "gate": "workload_benchmark",
    "passed": true,
-   "reason": "Q2 5.25 → 0.24 ms (21.8x) · buffers −94.4% · write +31.1% (budget 75%)",
+   "reason": "Q2 5.4 → 0.23 ms (23.7x) · buffers −95% · write +36% (budget 75%)",
    "metrics": {
     "targetQueryId": "Q2",
-    "beforeMs": 5.253,
-    "afterMs": 0.241,
-    "speedup": 21.8,
-    "bufferReductionPct": 94.4,
-    "writeOverheadPct": 31.1,
-    "writeBudgetPct": 75
+    "beforeMs": 5.404,
+    "afterMs": 0.228,
+    "speedup": 23.7,
+    "bufferReductionPct": 95,
+    "writeOverheadPct": 36,
+    "writeBudgetPct": 75,
+    "workloadQueries": 3,
+    "alreadyFast": false,
+    "fastQueryMs": 1
    }
   }
  ],
@@ -509,6 +513,7 @@
      "reason": "2/2 READ result sets identical (SHA-256, vs migration as written) · 2 table fingerprints match · 1 WRITE compatible",
      "metrics": {
       "readsMatched": 2,
+      "readsBrokenByMigration": 0,
       "readsTotal": 2,
       "tablesCompared": 2,
       "writesCompatible": 1
@@ -517,19 +522,22 @@
     {
      "gate": "workload_benchmark",
      "passed": true,
-     "reason": "Q2 5.25 → 0.24 ms (21.8x) · buffers −94.4% · write +31.1% (budget 75%)",
+     "reason": "Q2 5.4 → 0.23 ms (23.7x) · buffers −95% · write +36% (budget 75%)",
      "metrics": {
       "targetQueryId": "Q2",
-      "beforeMs": 5.253,
-      "afterMs": 0.241,
-      "speedup": 21.8,
-      "bufferReductionPct": 94.4,
-      "writeOverheadPct": 31.1,
-      "writeBudgetPct": 75
+      "beforeMs": 5.404,
+      "afterMs": 0.228,
+      "speedup": 23.7,
+      "bufferReductionPct": 95,
+      "writeOverheadPct": 36,
+      "writeBudgetPct": 75,
+      "workloadQueries": 3,
+      "alreadyFast": false,
+      "fastQueryMs": 1
      }
     }
    ],
-   "durationMs": 1504
+   "durationMs": 1420
   }
  ],
  "remainingHazards": 0,

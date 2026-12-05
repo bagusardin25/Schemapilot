@@ -34,9 +34,12 @@ import { TabList, tabPanelProps, type TabItem } from "@/components/ui/Tabs";
 import { AgentPipelineDAG } from "./AgentPipelineDAG";
 import { EquivalenceTable } from "./EquivalenceTable";
 import { ExplainTreeDiff } from "./ExplainTreeDiff";
-import { ByokModal, GitHubPrModal } from "./Modals";
+import { ByokModal, GitHubPrModal, type ByokProvider } from "./Modals";
 import { useLiveAudit, type SqlField } from "./useLiveAudit";
 import { loadLocalReport } from "@/lib/local-reports";
+import { contractPhaseLabel, expandPhaseLabel, sqlBundle } from "@/components/report/patch-sql";
+import { bufferHeadline, readHeadline, writeHeadline } from "@/components/report/headline";
+import { LoopEvidence } from "@/components/report/LoopEvidence";
 
 const PASSED_AGENTS: Record<AgentId, AgentStatus> = {
   profiler: "passed",
@@ -104,7 +107,32 @@ function gatePassed(report: AuditReport, gate: GateId): boolean {
   return g ? g.passed : report.status !== "partial";
 }
 
-const signed = (n: number) => `${n >= 0 ? "+" : ""}${n}%`;
+/** The four headline figures of a proof. A figure the audit could not measure shows a dash and why. */
+function HeadlineTiles({ report, remainingHazards }: { report: AuditReport; remainingHazards: number | undefined }) {
+  const read = readHeadline(report);
+  const buffers = bufferHeadline(report);
+  const write = writeHeadline(report);
+  return (
+    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <StatTile tone={read.measured ? "ok" : "neutral"} label={read.label} value={read.value} note={read.note} />
+      <StatTile tone="violet" label={buffers.label} value={buffers.value} note={buffers.note} />
+      <StatTile
+        tone={write.measured ? "amber" : "neutral"}
+        label={write.label}
+        value={write.value}
+        note={write.note}
+        noteOk={write.ok}
+      />
+      <StatTile
+        tone="neutral"
+        label="Blocking locks"
+        value={`${report.summary.locksEliminated} → ${remainingHazards ?? "?"}`}
+        note={remainingHazards === 0 ? "Zero-downtime safe" : "Blocking hazards remain"}
+        noteOk={remainingHazards === 0}
+      />
+    </dl>
+  );
+}
 
 interface PrImportSummary {
   title: string;
@@ -140,7 +168,7 @@ export function PlaygroundConsole() {
 
   const [prModalOpen, setPrModalOpen] = useState(false);
   const [byokModalOpen, setByokModalOpen] = useState(false);
-  const [byokProvider, setByokProvider] = useState<"gemini" | "openai">("gemini");
+  const [byokProvider, setByokProvider] = useState<ByokProvider>("gemini");
   const [byokKey, setByokKey] = useState("");
 
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
@@ -195,7 +223,7 @@ export function PlaygroundConsole() {
       prUrl: linkedPrUrl || undefined,
     };
     setRunInputs({ schemaSql: body.schemaSql, migrationSql: body.migrationSql, workloadSql: body.workloadSql });
-    void start(body, byokKey || undefined);
+    void start(body, byokKey || undefined, byokKey ? byokProvider : undefined);
     revealPipeline();
   }
 
@@ -323,22 +351,10 @@ export function PlaygroundConsole() {
     copyTimerRef.current = setTimeout(() => setCopyState("idle"), 1800);
   }
 
+  /** One file: the forward scripts as runnable SQL, the rollback commented out (see sqlBundle). */
   function handleDownloadSql() {
     if (!activeReport) return;
-    const bundle = [
-      `-- SchemaPilot ${activeReport.status === "partial" ? "partial (not fully verified)" : "verified"} migration bundle (${activeReport.id})`,
-      `-- Speedup: ${activeReport.summary.speedupMultiplier}x | Buffers: -${activeReport.summary.bufferReductionPct}% | Write: ${signed(activeReport.summary.writeOverheadPct)}`,
-      "",
-      "-- Phase 1 · Expand",
-      activeReport.expandMigrationSql,
-      "",
-      "-- Phase 2 · Contract",
-      activeReport.contractMigrationSql,
-      "",
-      "-- Rollback",
-      activeReport.rollbackSql,
-    ].join("\n");
-    const blob = new Blob([bundle], { type: "text/sql;charset=utf-8" });
+    const blob = new Blob([sqlBundle(activeReport)], { type: "text/sql;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -409,10 +425,16 @@ export function PlaygroundConsole() {
         };
 
   const problem = audit.problem;
-  const writeBudget = activeReport?.writeBudgetPct;
   const remainingHazards = activeReport?.remainingHazards ?? (activeReport?.status === "partial" ? undefined : 0);
   const readProofs = activeReport?.queryProofs.filter((q) => q.type !== "WRITE") ?? [];
   const allReadsMatched = readProofs.every((q) => q.matched);
+  // Gate 2 also compares table fingerprints and WRITE receipts, so its banner follows the gate's
+  // own verdict; matching READ hashes alone do not make it pass.
+  const gate2 = activeReport?.gates?.find((g) => g.gate === "semantic_equivalence");
+  const gate2Passed = activeReport ? gatePassed(activeReport, "semantic_equivalence") : false;
+  const anyProofFailed = activeReport?.queryProofs.some((q) => !q.matched) ?? false;
+  // Recorded gate reasons carry no closing full stop; add one when a sentence follows.
+  const asSentence = (text: string) => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
 
   return (
     <div className="pb-16 pt-6">
@@ -653,7 +675,7 @@ export function PlaygroundConsole() {
                         className="primary-cta inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 text-xs"
                       >
                         <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                        Use your own Gemini / OpenAI key
+                        Use your own model key
                       </button>
                     )}
                     {(problem.status === 503 || problem.status === 0) && (
@@ -829,40 +851,7 @@ export function PlaygroundConsole() {
                     {proofTab === "performance" && (
                       <div className="space-y-4">
                         {/* 4 Big KPI Proof Cards */}
-                        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                          <StatTile
-                            tone="ok"
-                            label="Read speedup"
-                            value={`${activeReport.summary.speedupMultiplier}×`}
-                            note={`${activeReport.summary.beforeReadMs} ms → ${activeReport.summary.afterReadMs} ms`}
-                          />
-                          <StatTile
-                            tone="violet"
-                            label="Buffers touched"
-                            value={`−${activeReport.summary.bufferReductionPct}%`}
-                            note="Shared buffer blocks"
-                          />
-                          <StatTile
-                            tone="amber"
-                            label="Write overhead"
-                            value={signed(activeReport.summary.writeOverheadPct)}
-                            note={
-                              writeBudget === undefined
-                                ? "Per-row write cost"
-                                : activeReport.summary.writeOverheadPct <= writeBudget
-                                  ? `Within the ${writeBudget}% budget`
-                                  : `Over the ${writeBudget}% budget`
-                            }
-                            noteOk={writeBudget === undefined || activeReport.summary.writeOverheadPct <= writeBudget}
-                          />
-                          <StatTile
-                            tone="neutral"
-                            label="Blocking locks"
-                            value={`${activeReport.summary.locksEliminated} → ${remainingHazards ?? "?"}`}
-                            note={remainingHazards === 0 ? "Zero-downtime safe" : "Blocking hazards remain"}
-                            noteOk={remainingHazards === 0}
-                          />
-                        </dl>
+                        <HeadlineTiles report={activeReport} remainingHazards={remainingHazards} />
 
                         {activeReport.executiveSummary && (
                           <p className="rounded-lg border border-line bg-surface-2 p-4 text-[13px] leading-relaxed text-fg-muted">
@@ -870,11 +859,25 @@ export function PlaygroundConsole() {
                           </p>
                         )}
 
-                        <ExplainTreeDiff
-                          beforeTree={activeReport.beforeExplainTree}
-                          afterTree={activeReport.afterExplainTree}
-                          queryProofs={activeReport.queryProofs}
-                        />
+                        <LoopEvidence report={activeReport} className="rounded-lg border border-line bg-surface p-4" />
+
+                        {activeReport.queryProofs.length > 0 ? (
+                          <ExplainTreeDiff
+                            beforeTree={activeReport.beforeExplainTree}
+                            afterTree={activeReport.afterExplainTree}
+                            queryProofs={activeReport.queryProofs}
+                            targetQueryId={activeReport.targetQueryId}
+                          />
+                        ) : (
+                          <p className="flex items-start gap-2.5 rounded-lg border border-line bg-surface p-4 text-[13px] leading-relaxed text-fg-muted">
+                            <Info className="mt-0.5 h-4 w-4 shrink-0 text-fg-subtle" aria-hidden="true" />
+                            <span>
+                              This audit ran without a workload, so there is no execution plan or latency to compare. It covers
+                              lock safety, the migrated data and the rollback. Add queries on the Workload tab to benchmark reads
+                              and writes.
+                            </span>
+                          </p>
+                        )}
                       </div>
                     )}
 
@@ -920,7 +923,7 @@ export function PlaygroundConsole() {
                             code={activeReport.beforeMigrationSql}
                           />
                           <SqlCodeBlock
-                            title="After · phase 1, expand"
+                            title={`After · ${expandPhaseLabel(activeReport.expandMigrationSql)}`}
                             badge={gatePassed(activeReport, "lock_safety") ? "Verified safe" : "Not verified"}
                             badgeTone={gatePassed(activeReport, "lock_safety") ? "emerald" : "danger"}
                             code={activeReport.expandMigrationSql}
@@ -929,7 +932,7 @@ export function PlaygroundConsole() {
 
                         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
                           <SqlCodeBlock
-                            title="After · phase 2, validate and contract"
+                            title={`After · ${contractPhaseLabel(activeReport.contractMigrationSql)}`}
                             badge="Non-blocking"
                             badgeTone="neutral"
                             code={activeReport.contractMigrationSql}
@@ -947,28 +950,46 @@ export function PlaygroundConsole() {
                     {/* TAB 3: SHA-256 EQUIVALENCE RECEIPT */}
                     {proofTab === "equivalence" && (
                       <div className="space-y-4">
-                        {allReadsMatched ? (
+                        {gate2Passed ? (
                           <div className="tinted tone-ok flex items-start gap-3 rounded-xl p-3.5">
                             <ShieldCheck className="h-5 w-5 shrink-0 text-ok" aria-hidden="true" />
                             <p className="text-[13px] leading-relaxed">
                               <span className="tone-text font-medium">Gate 2 passed.</span>{" "}
                               <span className="text-fg">
-                                {readProofs.length === 1 ? "The READ query returned" : `All ${readProofs.length} READ queries returned`}{" "}
-                                byte-for-byte identical canonical rowsets across {formatNum(activeReport.rowsSeeded)} seeded rows.
+                                {readProofs.length > 0 && allReadsMatched ? (
+                                  <>
+                                    {readProofs.length === 1 ? "The READ query returned" : `All ${readProofs.length} READ queries returned`}{" "}
+                                    byte-for-byte identical canonical rowsets across {formatNum(activeReport.rowsSeeded)} seeded rows.
+                                  </>
+                                ) : (
+                                  asSentence(gate2?.reason ?? "The patch is equivalent to the migration as written.")
+                                )}
                               </span>
                             </p>
                           </div>
                         ) : (
                           <div className="tinted tone-bad flex items-start gap-3 rounded-xl p-3.5">
                             <XCircle className="h-5 w-5 shrink-0 text-bad" aria-hidden="true" />
-                            <p className="text-[13px] leading-relaxed text-fg">
-                              <span className="tone-text font-medium">Gate 2 found a difference:</span> at least one READ query
-                              returned a different rowset after the patch. See the rows marked Mismatch.
+                            <p className="wrap-anywhere text-[13px] leading-relaxed text-fg">
+                              <span className="tone-text font-medium">
+                                {gate2 ? "Gate 2 rejected this patch." : "Gate 2 has no recorded verdict for this run."}
+                              </span>{" "}
+                              {gate2
+                                ? asSentence(gate2.reason ?? "The patch is not equivalent to the migration as written.")
+                                : "Treat the receipts below as unproven."}
+                              {anyProofFailed && " See the rows marked Mismatch or Incompatible."}
                             </p>
                           </div>
                         )}
 
-                        <EquivalenceTable queryProofs={activeReport.queryProofs} />
+                        {activeReport.queryProofs.length > 0 ? (
+                          <EquivalenceTable queryProofs={activeReport.queryProofs} />
+                        ) : (
+                          <p className="rounded-lg border border-line bg-surface p-4 text-[13px] leading-relaxed text-fg-muted">
+                            No query receipts: the audit ran without a workload. The table fingerprints above compare the
+                            migrated data with the migration as written.
+                          </p>
+                        )}
                       </div>
                     )}
 
