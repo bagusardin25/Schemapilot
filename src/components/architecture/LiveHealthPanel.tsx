@@ -4,6 +4,10 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, Braces, Cpu, Database, Layers, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 
+const PROVIDER_IDS = ["google", "openai", "deepseek"] as const;
+type ProviderId = (typeof PROVIDER_IDS)[number];
+const PROVIDER_NAMES: Record<ProviderId, string> = { google: "Gemini", openai: "OpenAI", deepseek: "DeepSeek" };
+
 /** The subset of GET /api/health this panel renders. */
 interface HealthSnapshot {
   ok: boolean;
@@ -16,8 +20,10 @@ interface HealthSnapshot {
   llm: {
     mode: "auto" | "off";
     active: boolean;
-    providers: Record<"google" | "openai", { configured: boolean; fast: string; reasoning: string; role: string }>;
+    providers: Record<ProviderId, { configured: boolean; fast: string; reasoning: string; leads: string[] }>;
     byok: boolean;
+    /** Providers or models the server's keys failed on hard and audits are skipping for now. */
+    resting?: { target: string; why: string; retryInSec: number }[];
   };
   store: { kind: string };
   queue: { active: number; queued: number; maxConcurrent: number; maxQueued: number };
@@ -134,7 +140,18 @@ export function LiveHealthPanel() {
 
   const pg = data?.pglite;
   const providers = data?.llm.providers;
-  const configured = providers ? (["google", "openai"] as const).filter((p) => providers[p].configured) : [];
+  const configured = providers ? PROVIDER_IDS.filter((p) => providers[p]?.configured) : [];
+  /** "Gemini leads profiler, optimizer" for each configured provider that leads an agent. */
+  const leadSummary = providers
+    ? configured
+        .filter((p) => providers[p].leads.length)
+        .map((p) => `${PROVIDER_NAMES[p]} leads ${providers[p].leads.map((a) => a.replace("_", " ")).join(", ")}`)
+        .join(" · ")
+    : "";
+  /** "gemini-4-neon resting for 8 min" for what the server's keys cannot use right now. */
+  const restingSummary = (data?.llm.resting ?? [])
+    .map((r) => `${r.target.split(":").pop()} resting for ${Math.max(1, Math.ceil(r.retryInSec / 60))} min`)
+    .join(" · ");
 
   return (
     <section aria-labelledby="live-health-heading" className="card mt-6 p-5 sm:p-6">
@@ -207,15 +224,15 @@ export function LiveHealthPanel() {
               : data.llm.mode === "off"
                 ? "Deterministic engine (forced)"
                 : data.llm.active
-                  ? configured.map((p) => (p === "google" ? "Gemini" : "OpenAI")).join(" + ")
+                  ? configured.map((p) => PROVIDER_NAMES[p]).join(" + ")
                   : "Deterministic engine"
           }
           detail={
             !data || !providers
-              ? "Gemini primary, OpenAI fallback, deterministic engine last."
+              ? "Gemini, OpenAI and DeepSeek share the agents and back each other up; deterministic engine last."
               : data.llm.active
-                ? `${providers.google.configured ? `Primary ${providers.google.reasoning}` : "No Gemini key"} · ${providers.openai.configured ? `fallback ${providers.openai.reasoning}` : "no OpenAI fallback"} · deterministic engine last`
-                : `No server API key configured: every agent uses the deterministic engine${data.llm.byok ? "; a BYOK key enables Gemini or OpenAI per audit" : ""}.`
+                ? `${leadSummary || `${configured.length} provider${configured.length === 1 ? "" : "s"} configured`} · the others back each one up · deterministic engine last${restingSummary ? ` · ${restingSummary}` : ""}`
+                : `No server API key configured: every agent uses the deterministic engine${data.llm.byok ? "; a BYOK key enables Gemini, OpenAI or DeepSeek per audit" : ""}.`
           }
         />
         <Tile

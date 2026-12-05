@@ -18,6 +18,12 @@ const LEDGER = getPresetById("fintech-ledger-migration");
 
 const signed = (n: number) => `${n >= 0 ? "+" : "−"}${Math.abs(n)}%`;
 
+// Gate 2 of the SaaS run: how many READ result sets hashed identically.
+const SAAS_READS = SAAS.report.queryProofs.filter((q) => q.type === "READ");
+const SAAS_READS_MATCHED = SAAS_READS.filter((q) => q.matched).length;
+// Optimizer drafts of the SaaS run that a gate rejected before the verified one.
+const SAAS_REJECTED_ITERATIONS = (SAAS.report.iterationHistory ?? []).filter((i) => !i.passed).length;
+
 const VERIFIED_RECEIPTS = [
   {
     id: FLASH.id,
@@ -28,7 +34,7 @@ const VERIFIED_RECEIPTS = [
     subMetric: `${FLASH.report.summary.beforeReadMs} ms → ${FLASH.report.summary.afterReadMs} ms`,
     stats: [
       { label: "Buffers reduced", value: `−${FLASH.report.summary.bufferReductionPct}%` },
-      { label: "Lock hazards", value: `${FLASH.report.summary.locksEliminated} → 0` },
+      { label: "Lock hazards", value: `${FLASH.report.summary.locksEliminated} → ${FLASH.report.remainingHazards ?? 0}` },
       { label: "Rows seeded", value: formatNum(FLASH.report.rowsSeeded) },
     ],
     note: "Converted a blocking CHECK and a non-concurrent index into expand–contract with a verified rollback.",
@@ -42,8 +48,8 @@ const VERIFIED_RECEIPTS = [
     subMetric: `${SAAS.report.summary.beforeReadMs} ms → ${SAAS.report.summary.afterReadMs} ms`,
     stats: [
       { label: "Write overhead", value: signed(SAAS.report.summary.writeOverheadPct) },
-      { label: "Self-corrections", value: `${SAAS.report.iterations} iterations` },
-      { label: "SHA-256 drift", value: "0.00%" },
+      { label: "Iterations", value: `${SAAS.report.iterations} · ${SAAS_REJECTED_ITERATIONS} rejected` },
+      { label: "SHA-256 match", value: `${SAAS_READS_MATCHED}/${SAAS_READS.length} reads` },
     ],
     note: "Rejected the over-indexed draft in iteration 1, rewrote a non-sargable DATE() filter and proved an exact rowset match.",
   },
@@ -52,7 +58,7 @@ const VERIFIED_RECEIPTS = [
     reportId: LEDGER.report.id,
     prTag: "PR #904 · Fintech settlement",
     title: LEDGER.shortTitle,
-    headline: `${LEDGER.report.summary.locksEliminated} → 0`,
+    headline: `${LEDGER.report.summary.locksEliminated} → ${LEDGER.report.remainingHazards ?? 0}`,
     subMetric: `lock hazards · ${LEDGER.report.summary.speedupMultiplier}× read speedup`,
     stats: [
       { label: "Table rewrite", value: "Eliminated" },

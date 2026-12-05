@@ -81,7 +81,7 @@ export function Footer() {
         <div className="mt-14 flex flex-col gap-3 border-t border-line pt-6 text-[13px] text-fg-subtle sm:flex-row sm:items-center sm:justify-between">
           <p>© 2026 SchemaPilot. Autonomous PostgreSQL migration and workload guard.</p>
           <Link
-            href="/architecture#telemetry"
+            href="/architecture#live-health-heading"
             className="inline-flex min-h-6 items-center rounded text-fg-muted transition-colors hover:text-fg"
           >
             System status

@@ -8,6 +8,7 @@ import { useGSAP } from "@gsap/react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowRight, Check, ChevronDown } from "lucide-react";
 import { LOCK_HAZARD_CHIPS, getPresetById } from "@/lib/presets";
+import type { AuditReport, GateId } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 gsap.registerPlugin(useGSAP, ScrollTrigger);
@@ -15,8 +16,113 @@ gsap.registerPlugin(useGSAP, ScrollTrigger);
 const FLASH = getPresetById("flash-sale-lock").report;
 const SAAS = getPresetById("saas-analytics-bottleneck").report;
 const LEDGER = getPresetById("fintech-ledger-migration").report;
-const SAAS_Q1 = SAAS.queryProofs.find((q) => q.type === "READ") ?? SAAS.queryProofs[0];
-const LEDGER_Q1 = LEDGER.queryProofs.find((q) => q.type === "READ") ?? LEDGER.queryProofs[0];
+
+/*
+ * Every statement, figure and hash in the trace panel is read from the three recorded runs
+ * (src/lib/showcase): the SQL is lifted from the recorded scripts, the verdicts from the recorded
+ * gates and iteration history. Nothing below is typed in as a result.
+ */
+
+const sqlLines = (sql: string) => sql.split("\n");
+
+/** A recorded script without its comments and blank lines. */
+const statements = (sql: string, limit = 8) =>
+  sqlLines(sql)
+    .filter((line) => line.trim() && !line.trim().startsWith("--"))
+    .slice(0, limit)
+    .join("\n");
+
+/**
+ * The first line of a recorded script that matches each pattern, in the given order. Phase
+ * comments keep their heading only ("-- Phase 2 · BACKFILL"); a pattern with no match is skipped.
+ */
+const excerpt = (sql: string, patterns: RegExp[]) =>
+  patterns
+    .flatMap((pattern) => {
+      const hit = sqlLines(sql).find((line) => pattern.test(line));
+      return hit ? [hit.trim().replace(/^(--\s*Phase \d+[^:]*):.*$/, "$1")] : [];
+    })
+    .join("\n");
+
+/** The READ query a recorded run optimised (its EXPLAIN target). */
+const targetRead = (report: AuditReport) =>
+  report.queryProofs.find((q) => q.queryId === report.targetQueryId) ??
+  report.queryProofs.find((q) => q.type === "READ") ??
+  report.queryProofs[0];
+
+const gateOf = (report: AuditReport, gate: GateId) => report.gates?.find((g) => g.gate === gate);
+
+/** "WRITE_REGRESSION: write cost +95.6% exceeds the 75% budget" → "Write cost +95.6% exceeds the 75% budget". */
+const plainReason = (reason?: string) => {
+  const text = (reason ?? "").replace(/^[A-Z_]+:\s*/, "");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+
+const GATE_LABEL: Record<GateId, string> = {
+  lock_safety: "Gate 1",
+  semantic_equivalence: "Gate 2",
+  workload_benchmark: "Gate 3",
+};
+
+const GATE_CAUGHT_BY: Record<GateId, string> = {
+  lock_safety: "gate 1, the lock and rollback replay",
+  semantic_equivalence: "gate 2, the SHA-256 rowset hash",
+  workload_benchmark: "gate 3, the read and write benchmark",
+};
+
+/* Flash sale: blocking locks. */
+const FLASH_ROLLBACK_RESTORED = gateOf(FLASH, "lock_safety")?.metrics.rollbackRestored === true;
+const FLASH_PATCH = [
+  statements(FLASH.expandMigrationSql),
+  excerpt(FLASH.contractMigrationSql, [/\bVALIDATE CONSTRAINT\b/i]),
+]
+  .filter(Boolean)
+  .join("\n");
+
+/* Fintech ledger: the table rewrite, replaced by the recorded three-phase patch. */
+const LEDGER_Q1 = targetRead(LEDGER);
+const LEDGER_PATCH =
+  excerpt(`${LEDGER.expandMigrationSql}\n${LEDGER.contractMigrationSql}`, [
+    /^--\s*Phase 1\b/,
+    /\bADD COLUMN\b/i,
+    /^--\s*Phase 2\b/,
+    /^\s*UPDATE\b/i,
+    /^\s*WHERE\b/i,
+    /^--\s*Phase 3\b/,
+    /\bVALIDATE CONSTRAINT\b/i,
+    /\bRENAME COLUMN \w+_new TO\b/i,
+  ]) || statements(LEDGER.expandMigrationSql);
+
+/* SaaS analytics: one recorded query rewrite (gate 2) and one rejected iteration (gate 3). */
+const SAAS_REWRITE = SAAS.optimizedQueries?.[0];
+const SAAS_PROOF =
+  (SAAS_REWRITE && SAAS.queryProofs.find((q) => q.queryId === SAAS_REWRITE.queryId)) ?? targetRead(SAAS);
+
+/** The lines the recorded rewrite changed, as written and as rewritten. */
+const SAAS_REWRITE_DIFF = (() => {
+  if (!SAAS_REWRITE) return null;
+  const before = sqlLines(SAAS_REWRITE.originalSql);
+  const after = sqlLines(SAAS_REWRITE.optimizedSql);
+  if (before.length !== after.length) return null;
+  const changed = before.flatMap((line, i) => (line.trim() === after[i].trim() ? [] : [i]));
+  if (!changed.length) return null;
+  return {
+    before: changed.map((i) => before[i].trim()).join("\n"),
+    after: changed.map((i) => after[i].trim()).join("\n"),
+  };
+})();
+
+const SAAS_GATE2 = gateOf(SAAS, "semantic_equivalence");
+const SAAS_GATE3 = gateOf(SAAS, "workload_benchmark");
+const SAAS_REJECTED = SAAS.iterationHistory?.find((i) => !i.passed);
+const SAAS_REJECTING_GATE = SAAS_REJECTED?.gates.find((g) => !g.passed);
+const SAAS_FINAL = SAAS.iterationHistory?.find((i) => i.passed);
+const SAAS_PATCH = [
+  excerpt(`${SAAS.expandMigrationSql}\n${SAAS.contractMigrationSql}`, [/^CREATE\s+(UNIQUE\s+)?INDEX\b/i]),
+  SAAS_REWRITE_DIFF ? `-- ${SAAS_REWRITE?.queryId} predicate, rewritten\n${SAAS_REWRITE_DIFF.after}` : "",
+]
+  .filter(Boolean)
+  .join("\n");
 
 const PIPELINE_STEPS = [
   { id: "profiler", code: "01", label: "Profiler" },
@@ -29,6 +135,14 @@ const PIPELINE_STEPS = [
 
 type PipelineId = (typeof PIPELINE_STEPS)[number]["id"];
 
+/** One block of the trace: a caption, what happened to it, and the recorded SQL or receipt. */
+interface TraceBlock {
+  label: string;
+  note: string;
+  tone: "bad" | "ok" | "neutral";
+  sql: string;
+}
+
 interface FailureDomain {
   id: string;
   code: string;
@@ -36,9 +150,9 @@ interface FailureDomain {
   subtitle: string;
   gate: string;
   interceptStep: PipelineId;
-  interceptLabel: string;
-  rejected: { status: string; reason: string; sql: string };
-  verified: { status: string; reason: string; sql: string };
+  interceptNote: string;
+  draft: TraceBlock;
+  outcome: TraceBlock;
   proofSummary: string;
   presetHref: string;
 }
@@ -48,27 +162,23 @@ const FAILURE_DOMAINS: FailureDomain[] = [
     id: "blocking-locks",
     code: "01",
     title: "Blocking table locks",
-    subtitle: "ACCESS EXCLUSIVE, non-concurrent indexes, unvalidated constraints",
+    subtitle: "ACCESS EXCLUSIVE, non-concurrent indexes, constraints validated inline",
     gate: "Gate 1",
     interceptStep: "lock",
-    interceptLabel: "the lock auditor and gate 1",
-    rejected: {
-      status: "Rejected",
-      reason: "ACCESS EXCLUSIVE lock blocks writes",
-      sql: `ALTER TABLE orders
-  ADD CONSTRAINT chk_positive_total CHECK (total_cents > 0);
-CREATE INDEX idx_orders_status_created ON orders (status, created_at);`,
+    interceptNote: "Caught by the lock auditor and gate 1",
+    draft: {
+      label: "Candidate migration",
+      note: "Rejected — ACCESS EXCLUSIVE lock blocks writes",
+      tone: "bad",
+      sql: statements(FLASH.beforeMigrationSql),
     },
-    verified: {
-      status: "Verified",
-      reason: "Zero-downtime expand–contract",
-      sql: `SET lock_timeout = '2s';
-ALTER TABLE orders ADD CONSTRAINT chk_positive_total
-  CHECK (total_cents > 0) NOT VALID;
-CREATE INDEX CONCURRENTLY idx_orders_status_created
-  ON orders (status, created_at);`,
+    outcome: {
+      label: "Approved patch, abridged",
+      note: "Verified — Zero-downtime expand–contract",
+      tone: "ok",
+      sql: FLASH_PATCH,
     },
-    proofSummary: `${FLASH.summary.locksEliminated} lock hazards → 0 · rollback replayed losslessly`,
+    proofSummary: `${FLASH.summary.locksEliminated} lock hazards → ${FLASH.remainingHazards ?? 0}${FLASH_ROLLBACK_RESTORED ? " · rollback replayed, baseline restored" : ""}`,
     presetHref: "/playground?preset=flash-sale-lock",
   },
   {
@@ -78,76 +188,85 @@ CREATE INDEX CONCURRENTLY idx_orders_status_created
     subtitle: "ALTER COLUMN TYPE, unsafe NOT NULL backfills on hot ledgers",
     gate: "Gate 1",
     interceptStep: "lock",
-    interceptLabel: "the lock auditor and expand–contract",
-    rejected: {
-      status: "Rejected",
-      reason: "Full table rewrite stalls the settlement ledger",
-      sql: `ALTER TABLE ledger_entries
-  ALTER COLUMN amount TYPE NUMERIC(18,2)
-  USING (amount::NUMERIC / 100.0);`,
+    interceptNote: "Caught by the lock auditor and gate 1",
+    draft: {
+      label: "Candidate migration",
+      note: "Rejected — Full table rewrite stalls the settlement ledger",
+      tone: "bad",
+      sql: statements(LEDGER.beforeMigrationSql),
     },
-    verified: {
-      status: "Verified",
-      reason: "Three-phase shadow column, trigger and swap",
-      sql: `-- Phase 1 Expand: shadow column + sync trigger (0 rewrite)
--- Phase 2 Backfill: batched copy on unsettled rows
--- Phase 3 Contract: VALIDATE + atomic rename swap`,
+    outcome: {
+      label: "Approved patch, abridged",
+      note: "Verified — Shadow column, whole-table batched backfill, rename swap",
+      tone: "ok",
+      sql: LEDGER_PATCH,
     },
-    proofSummary: `${LEDGER.summary.locksEliminated} hazards removed · ${LEDGER_Q1.beforeMs} ms → ${LEDGER_Q1.afterMs} ms read plan`,
+    proofSummary: `${LEDGER.summary.locksEliminated} lock hazards → ${LEDGER.remainingHazards ?? 0} · ${LEDGER_Q1.queryId} ${LEDGER_Q1.beforeMs} ms → ${LEDGER_Q1.afterMs} ms`,
     presetHref: "/playground?preset=fintech-ledger-migration",
   },
   {
     id: "semantic-drift",
     code: "03",
     title: "Semantic rewrite drift",
-    subtitle: "LLM query rewrites that break NULL semantics or JOIN cardinality",
+    subtitle: "Query rewrites that change NULL semantics or JOIN cardinality",
     gate: "Gate 2",
     interceptStep: "gates",
-    interceptLabel: "gate 2, the SHA-256 rowset hash",
-    rejected: {
-      status: "Rejected",
-      reason: "Rowset digest mismatch",
-      sql: `-- Candidate rewrite changed NULL aggregation count
-BEFORE: ${SAAS_Q1.beforeRows} rows · sha256 = ${SAAS_Q1.beforeHash.slice(0, 20)}...
-DRAFT:  ${Math.max(SAAS_Q1.beforeRows - 1, 0)} rows · sha256 = 9f3c01e4a2b87d10c4... [DRIFT]`,
+    interceptNote: `Checked by ${GATE_CAUGHT_BY.semantic_equivalence}`,
+    draft: {
+      label: "Query rewrite",
+      note: `${SAAS_PROOF.queryId} · ${SAAS_PROOF.label}`,
+      tone: "neutral",
+      sql: SAAS_REWRITE_DIFF
+        ? `-- as written\n${SAAS_REWRITE_DIFF.before}\n-- as rewritten\n${SAAS_REWRITE_DIFF.after}`
+        : `-- ${SAAS_PROOF.queryId} · ${SAAS_PROOF.label}`,
     },
-    verified: {
-      status: "Verified",
-      reason: "0.00% semantic drift across the snapshot",
-      sql: `-- Optimizer self-corrected predicate range
-BEFORE: ${SAAS_Q1.beforeRows} rows · sha256 = ${SAAS_Q1.beforeHash.slice(0, 20)}...
-AFTER:  ${SAAS_Q1.afterRows} rows · sha256 = ${SAAS_Q1.afterHash.slice(0, 20)}... [EXACT]`,
+    outcome: {
+      label: "Gate 2 receipt",
+      note: SAAS_PROOF.matched ? "Verified — Result sets identical" : "Rejected — Result sets differ",
+      tone: SAAS_PROOF.matched ? "ok" : "bad",
+      sql: `BEFORE: ${SAAS_PROOF.beforeRows} rows · sha256 = ${SAAS_PROOF.beforeHash.slice(0, 20)}...
+AFTER:  ${SAAS_PROOF.afterRows} rows · sha256 = ${SAAS_PROOF.afterHash.slice(0, 20)}... [${SAAS_PROOF.matched ? "EXACT" : "MISMATCH"}]`,
     },
-    proofSummary: `Canonical SHA-256 identical across ${SAAS.rowsSeeded.toLocaleString("en-US")} seeded rows`,
+    proofSummary:
+      SAAS_GATE2?.reason ??
+      `${SAAS_PROOF.queryId} hashed on ${SAAS.rowsSeeded.toLocaleString("en-US")} seeded rows, before and after the rewrite`,
     presetHref: "/playground?preset=saas-analytics-bottleneck",
   },
   {
     id: "write-amplification",
     code: "04",
     title: "Plan and write amplification",
-    subtitle: "Seq Scan at 50k+ rows, non-sargable casts, over-indexed ingest",
-    gate: "Gate 3",
-    interceptStep: "optimizer",
-    interceptLabel: "the optimizer and gate 3 (EXPLAIN)",
-    rejected: {
-      status: "Iteration 1 rejected",
-      reason: "Four naive indexes blew the write budget",
-      sql: `CREATE INDEX idx_ev_ws ON telemetry_events (workspace_id);
-CREATE INDEX idx_ev_type ON telemetry_events (event_type);
-CREATE INDEX idx_ev_created ON telemetry_events (created_at);
-CREATE INDEX idx_ev_payload ON telemetry_events USING GIN (payload);`,
+    subtitle: "Seq Scans, non-sargable casts, over-indexed ingest",
+    gate: SAAS_REJECTING_GATE ? GATE_LABEL[SAAS_REJECTING_GATE.gate] : "Gate 3",
+    interceptStep: "gates",
+    interceptNote: `Caught by ${GATE_CAUGHT_BY[SAAS_REJECTING_GATE?.gate ?? "workload_benchmark"]}`,
+    draft: {
+      label: "Candidate migration",
+      note:
+        SAAS_REJECTED && SAAS_REJECTING_GATE
+          ? `Iteration ${SAAS_REJECTED.iteration} rejected — ${plainReason(SAAS_REJECTING_GATE.reason)}`
+          : `Rejected — ${SAAS.lockHazards.length} blocking lock hazards`,
+      tone: "bad",
+      sql: statements(SAAS.beforeMigrationSql),
     },
-    verified: {
-      status: "Iteration 2 verified",
-      reason: "Consolidated covering index and sargable rewrite",
-      sql: `WHERE e.workspace_id = $1
-  AND e.created_at >= CURRENT_DATE - INTERVAL '7 days'
--- ${SAAS.summary.beforeReadMs}ms -> ${SAAS.summary.afterReadMs}ms (${SAAS.summary.speedupMultiplier}x) · write delta ${SAAS.summary.writeOverheadPct >= 0 ? "+" : ""}${SAAS.summary.writeOverheadPct}%`,
+    outcome: {
+      label: "Approved patch, abridged",
+      note: `Iteration ${SAAS.iterations} verified${SAAS_FINAL?.strategy ? ` — ${SAAS_FINAL.strategy}` : ""}`,
+      tone: "ok",
+      sql: SAAS_PATCH,
     },
-    proofSummary: `Bounded self-correction converged in ${SAAS.iterations} iterations, within the write budget`,
+    proofSummary:
+      SAAS_GATE3?.reason ??
+      `${SAAS.summary.beforeReadMs} ms → ${SAAS.summary.afterReadMs} ms (${SAAS.summary.speedupMultiplier}×) in ${SAAS.iterations} iterations`,
     presetHref: "/playground?preset=saas-analytics-bottleneck",
   },
 ];
+
+const NOTE_TONE: Record<TraceBlock["tone"], string> = {
+  bad: "text-bad",
+  ok: "text-ok",
+  neutral: "text-fg-subtle",
+};
 
 const PANEL_ID = "failure-domain-panel";
 const tabId = (id: string) => `failure-domain-tab-${id}`;
@@ -208,8 +327,8 @@ export function HazardMatrixSection() {
               Catch silent Postgres disasters before merge.
             </h2>
             <p className="hm-reveal mt-5 text-base leading-relaxed text-fg-muted">
-              Choose a production failure class to see how SchemaPilot rejects the unsafe draft
-              and proves a zero-downtime replacement inside PGlite.
+              Choose a production failure class to see what the recorded audits found and how
+              each replacement was proven inside PGlite.
             </p>
 
             <div
@@ -272,8 +391,8 @@ export function HazardMatrixSection() {
                 className="inline-flex min-h-9 items-center gap-1.5 rounded text-[13px] text-fg-muted transition-colors hover:text-fg"
               >
                 <span>
-                  {showAllRules ? "Hide" : "Show all"} {LOCK_HAZARD_CHIPS.length} deterministic
-                  AST and runtime rules
+                  {showAllRules ? "Hide" : "Show"} {LOCK_HAZARD_CHIPS.length} hazard patterns it
+                  looks for
                 </span>
                 <ChevronDown
                   className={cn(
@@ -309,7 +428,7 @@ export function HazardMatrixSection() {
             <div className="card overflow-hidden">
               <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 border-b border-line px-6 py-4">
                 <p className="text-sm font-medium text-fg">Sandbox trace</p>
-                <p className="text-[13px] text-fg-subtle">Caught by {active.interceptLabel}</p>
+                <p className="text-[13px] text-fg-subtle">{active.interceptNote}</p>
               </div>
 
               {/* Where in the pipeline the draft was stopped */}
@@ -351,12 +470,12 @@ export function HazardMatrixSection() {
                   })}
                 </ol>
                 <p className="mt-4 text-[13px] leading-relaxed text-fg-subtle">
-                  A rejected draft loops back to the optimizer, for at most three
-                  self-corrections.
+                  A rejected draft loops back to the optimizer, for at most {SAAS.maxIterations}{" "}
+                  iterations in total.
                 </p>
               </div>
 
-              {/* Rejected draft, then the verified replacement */}
+              {/* The draft, then what the recorded run proved about its replacement */}
               <div className="p-6">
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.div
@@ -369,27 +488,25 @@ export function HazardMatrixSection() {
                   >
                     <figure>
                       <figcaption className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                        <span className="text-[13px] font-medium text-fg">
-                          Candidate migration
-                        </span>
-                        <span className="text-[13px] text-bad">
-                          {active.rejected.status} — {active.rejected.reason}
+                        <span className="text-[13px] font-medium text-fg">{active.draft.label}</span>
+                        <span className={cn("text-[13px]", NOTE_TONE[active.draft.tone])}>
+                          {active.draft.note}
                         </span>
                       </figcaption>
-                      <pre className="mt-2.5 overflow-x-auto rounded-lg border border-line bg-sunken p-4 font-mono-code text-[12.5px] leading-6 text-fg-muted">
-                        <code>{active.rejected.sql}</code>
+                      <pre className="wrap-anywhere mt-2.5 whitespace-pre-wrap rounded-lg border border-line bg-sunken p-4 font-mono-code text-[12.5px] leading-6 text-fg-muted">
+                        <code>{active.draft.sql}</code>
                       </pre>
                     </figure>
 
                     <figure>
                       <figcaption className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                        <span className="text-[13px] font-medium text-fg">Approved patch</span>
-                        <span className="text-[13px] text-ok">
-                          {active.verified.status} — {active.verified.reason}
+                        <span className="text-[13px] font-medium text-fg">{active.outcome.label}</span>
+                        <span className={cn("text-[13px]", NOTE_TONE[active.outcome.tone])}>
+                          {active.outcome.note}
                         </span>
                       </figcaption>
-                      <pre className="mt-2.5 overflow-x-auto rounded-lg border border-line bg-sunken p-4 font-mono-code text-[12.5px] leading-6 text-fg">
-                        <code>{active.verified.sql}</code>
+                      <pre className="wrap-anywhere mt-2.5 whitespace-pre-wrap rounded-lg border border-line bg-sunken p-4 font-mono-code text-[12.5px] leading-6 text-fg">
+                        <code>{active.outcome.sql}</code>
                       </pre>
                     </figure>
 
