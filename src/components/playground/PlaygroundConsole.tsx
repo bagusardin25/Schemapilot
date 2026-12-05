@@ -28,6 +28,7 @@ import { PRESET_SCENARIOS, getPresetById } from "@/lib/presets";
 import type { AgentId, AgentStatus, AuditReport, GateId, GateStatus } from "@/lib/types";
 import type { PrDiffResult } from "@/server/github";
 import { cn, copyText, formatNum } from "@/lib/utils";
+import { WRITE_BUDGET_CHOICES, WRITE_BUDGET_DEFAULT_PCT } from "@/lib/write-budget";
 import { SqlCodeBlock } from "@/components/ui/SqlCodeBlock";
 import { StatTile } from "@/components/ui/StatTile";
 import { TabList, tabPanelProps, type TabItem } from "@/components/ui/Tabs";
@@ -183,6 +184,8 @@ export function PlaygroundConsole() {
   const [byokModalOpen, setByokModalOpen] = useState(false);
   const [byokProvider, setByokProvider] = useState<ByokProvider>("gemini");
   const [byokKey, setByokKey] = useState("");
+  // Gate 3's write budget for the next run; the default is not sent, so the server's applies.
+  const [writeBudget, setWriteBudget] = useState<number>(WRITE_BUDGET_DEFAULT_PCT);
 
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   // Short progress messages for screen readers (visually hidden live region).
@@ -236,7 +239,8 @@ export function PlaygroundConsole() {
       prUrl: linkedPrUrl || undefined,
     };
     setRunInputs({ schemaSql: body.schemaSql, migrationSql: body.migrationSql, workloadSql: body.workloadSql });
-    void start(body, byokKey || undefined, byokKey ? byokProvider : undefined);
+    const budget = writeBudget === WRITE_BUDGET_DEFAULT_PCT ? {} : { writeBudgetPct: writeBudget };
+    void start({ ...body, ...budget }, byokKey || undefined, byokKey ? byokProvider : undefined);
     revealPipeline();
   }
 
@@ -609,7 +613,7 @@ export function PlaygroundConsole() {
                   spellCheck={false}
                   autoCapitalize="off"
                   autoCorrect="off"
-                  className="field block h-[clamp(176px,calc(100svh-500px),320px)] resize-none p-4 font-mono-code text-base leading-6 sm:h-[320px] sm:text-[13px] lg:h-[clamp(240px,calc(100svh-468px),640px)]"
+                  className="field block h-[clamp(176px,calc(100svh-544px),320px)] resize-none p-4 font-mono-code text-base leading-6 sm:h-[320px] sm:text-[13px] lg:h-[clamp(240px,calc(100svh-512px),640px)]"
                 />
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono-code text-[11px] text-fg-subtle">
                   <span>
@@ -631,8 +635,36 @@ export function PlaygroundConsole() {
                 </div>
               </div>
 
+              {/* Gate 3 write budget for the next run */}
+              <div className="mt-3 flex items-center justify-between gap-3">
+                <p id="write-budget-label" className="min-w-0 text-xs leading-relaxed text-fg-subtle">
+                  <span className="font-medium text-fg">Write budget</span>
+                  <span> · Gate 3 limit</span>
+                  <span className="sr-only">: a patch that raises the per-row write cost by more than this is rejected</span>
+                </p>
+                <div role="group" aria-labelledby="write-budget-label" className="flex shrink-0 gap-1.5">
+                  {WRITE_BUDGET_CHOICES.map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      aria-pressed={writeBudget === pct}
+                      disabled={running}
+                      onClick={() => setWriteBudget(pct)}
+                      className={cn(
+                        "min-h-9 rounded-lg border px-2.5 py-1.5 font-mono-code text-xs transition-colors disabled:opacity-60",
+                        writeBudget === pct
+                          ? "border-fg/25 bg-fg/[0.07] text-fg"
+                          : "border-line text-fg-muted hover:border-line-strong hover:text-fg"
+                      )}
+                    >
+                      +{pct}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Primary Execution Action */}
-              <div className="mt-4 flex items-stretch gap-2.5">
+              <div className="mt-3 flex items-stretch gap-2.5">
                 <button
                   type="button"
                   disabled={running}

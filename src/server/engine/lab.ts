@@ -12,7 +12,7 @@ import { planMigration, type MigrationPlan } from "./rewrite";
 import { sargableRewrite, type QueryRewrite } from "./sargable";
 import { buildSeedPlan, executeSeedPlan, type SeedHints, type SeedPlan, type SeedResult } from "./seeder";
 import type { EngineHooks, PatchProposal, VerificationResult, WhatIfResult } from "./types";
-import { verifyProposal, type DigestRef, type IrreversibleScope, type VerifyReference } from "./verify";
+import { verifyProposal, type DigestRef, type GateThresholds, type IrreversibleScope, type VerifyReference } from "./verify";
 
 /**
  * One audit's laboratory. Holds the baseline sandbox B while it is needed (seed, baseline
@@ -26,6 +26,8 @@ export interface LabInput {
   migrationSql: string;
   workloadSql: string;
   targetRows?: number;
+  /** Gate thresholds of this audit; the server's configured ones when absent. */
+  gates?: GateThresholds;
 }
 
 export class AuditInputError extends Error {
@@ -576,7 +578,7 @@ export class AuditLab {
       hotTables: this.hotTables,
       rowsByTable: this.rowsByTable,
       irreversible: this.irreversible,
-      gates: { ...config.gates },
+      gates: { ...(this.input.gates ?? config.gates) },
     };
     return this.reference;
   }

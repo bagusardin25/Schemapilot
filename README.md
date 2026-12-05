@@ -149,7 +149,7 @@ Every setting is optional and read from the environment. [`.env.example`](.env.e
 | `SP_MAX_QUEUED_AUDITS` | `12` | Audits waiting for a sandbox |
 | `SP_AUDIT_TIMEOUT_MS` | `360000` (`270000` on Vercel) | Hard cap per audit |
 | `SP_STREAM_BUDGET_MS` | `0` = none (`285000` on Vercel) | Cap for one streaming `POST /api/audits` request, queue wait included |
-| `SP_WRITE_BUDGET_PCT` | `75` | Gate 3 write-cost budget (see [below](#the-three-gates)) |
+| `SP_WRITE_BUDGET_PCT` | `75` | Default Gate 3 write-cost budget (see [below](#the-three-gates)); an audit can bring its own |
 | `SP_DEFAULT_ROWS` | `50000` | Rows in the largest table (capped at 60k) |
 | `SP_STATEMENT_TIMEOUT_MS` | `15000` | Per-call sandbox watchdog |
 | `SP_DB_PATH` | `.data/schemapilot.db` | SQLite file for saved reports |
@@ -198,7 +198,7 @@ curl -s -X POST http://localhost:3000/api/audits \
 
 That exact request finishes as `verified` in one iteration. `Q1` goes from 1.76 ms before the migration to 0.10 ms after it (17.2x). The patch keeps the migration's index but builds it `CONCURRENTLY`, so writes are never blocked during the build.
 
-Optional body fields are `presetId` and `prUrl`. Each SQL field is limited to 50 KB. Invalid SQL is rejected before anything runs, with `400 invalid_sql` and the offending field, line and column.
+Optional body fields are `presetId`, `prUrl` and `writeBudgetPct` (an integer from 10 to 200: this audit's Gate 3 write budget, in place of the server's default). Each SQL field is limited to 50 KB. Invalid SQL is rejected before anything runs, with `400 invalid_sql` and the offending field, line and column.
 
 To use your own LLM key for one audit, send it in the `x-byok-key` header (`AIza…` for Gemini, `sk-…` for OpenAI or DeepSeek). OpenAI and DeepSeek keys share the `sk-` prefix, so name the provider in `x-byok-provider` (`gemini`, `openai` or `deepseek`); without it an `sk-` key is treated as OpenAI.
 
@@ -244,7 +244,7 @@ In both forms, a request refused before the audit starts (validation, rate limit
 | **2 · SHA-256 Equivalence** | Every READ returns identical rows (SHA-256 over canonically sorted result sets) for the migration as written and for the patch. WRITE receipts (success + affected rows) and table fingerprints must match too. |
 | **3 · Read/Write Tradeoff** | Median of 3 `EXPLAIN (ANALYZE, BUFFERS)`, taken before and after the patch in the same sandbox: the target READ is ≥ 1.5x faster **or** touches ≥ 30% fewer buffers, and no other READ slows by more than 25%. WRITEs replay as 500-row batches, bracketed before / after / after-rollback in the same sandbox. Their per-row executor cost may rise by at most **+75%**. |
 
-**About the write budget.** The original spec said "+25%" for statement latency. SchemaPilot measures executor-level cost per row, which leaves out parsing, commit, WAL flush and network. At that level the relative cost of an index is far larger: one index that is genuinely needed measures +25–40% on a table that already has several indexes, and +50–60% on a narrow table with only a primary key. Four overlapping indexes measure +90–100%. A 75% budget admits one well-chosen index anywhere and still rejects redundant index sets. Tune it with `SP_WRITE_BUDGET_PCT`.
+**About the write budget.** The original spec said "+25%" for statement latency. SchemaPilot measures executor-level cost per row, which leaves out parsing, commit, WAL flush and network. At that level the relative cost of an index is far larger: one index that is genuinely needed measures +25–40% on a table that already has several indexes, and +50–60% on a narrow table with only a primary key. Four overlapping indexes measure +90–100%. A 75% budget admits one well-chosen index anywhere and still rejects redundant index sets. Tune the default with `SP_WRITE_BUDGET_PCT`, or set it per audit: the playground offers +25%, +50% and +75%, and the API takes `writeBudgetPct`. The optimizer plans against the same budget Gate 3 enforces, so a tighter one makes it pick lighter indexes, and when a patch still measures over the budget the gate rejects it and the loop tries again.
 
 If no iteration passes every gate, the audit ends with a **partial proof**: the best iteration, clearly labelled, with the gates it failed.
 

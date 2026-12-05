@@ -158,3 +158,29 @@ test("a migration with no workload still gets a lock-safety audit with a tested 
   // The migration's index is on created_at, so the foreign key still needs its own.
   assert.match(report.expandMigrationSql, /invoices_account_id_idx ON invoices \(account_id\)/);
 });
+
+test("a per-audit write budget is the one Gate 3 enforces and the report quotes", async () => {
+  const req = {
+    schemaSql: `CREATE TABLE events (id BIGSERIAL PRIMARY KEY, tenant_id INT NOT NULL, kind TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now());`,
+    migrationSql: `ALTER TABLE events ADD COLUMN source TEXT;`,
+    workloadSql: `
+      -- [READ Q1] tenant feed
+      SELECT id, kind, created_at FROM events WHERE tenant_id = 7 ORDER BY created_at DESC LIMIT 20;
+      -- [WRITE W1] ingest
+      INSERT INTO events (tenant_id, kind) VALUES (7, 'click');`,
+    writeBudgetPct: 10,
+  };
+  const run = new AuditRun("test-write-budget", auditTitle(req), undefined);
+  await executeAudit(run, req, null);
+  assert.equal(run.error, null);
+  const report = run.report;
+  assert.ok(report);
+  assert.equal(report.writeBudgetPct, 10);
+  const gate3 = gatesOf(report).find((g) => g.gate === "workload_benchmark");
+  assert.equal(gate3?.metrics.writeBudgetPct, 10);
+  // Every iteration was judged against the same budget, whatever its verdict.
+  for (const h of report.iterationHistory ?? []) {
+    assert.equal(h.gates.find((g) => g.gate === "workload_benchmark")?.metrics.writeBudgetPct, 10);
+  }
+  if (gate3 && !gate3.passed) assert.match(gate3.reason ?? "", /10% budget/);
+});

@@ -92,6 +92,7 @@ export async function POST(req: Request) {
     migrationSql: input.migrationSql,
     workloadSql: input.workloadSql,
     prUrl: input.prUrl || undefined,
+    writeBudgetPct: input.writeBudgetPct,
   };
 
   const byokKey = req.headers.get("x-byok-key")?.trim() || null;
