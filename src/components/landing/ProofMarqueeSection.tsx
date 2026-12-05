@@ -11,27 +11,41 @@ import {
   Sparkles,
   Terminal,
 } from "lucide-react";
+import { getPresetById } from "@/lib/presets";
+import { formatNum } from "@/lib/utils";
+
+// Receipts are read from the presets' recorded runs (src/lib/showcase).
+const FLASH = getPresetById("flash-sale-lock");
+const SAAS = getPresetById("saas-analytics-bottleneck");
+const LEDGER = getPresetById("fintech-ledger-migration");
+const SAAS_FIRST_WRITE = SAAS.report.iterationHistory?.[0]?.gates.find((g) => g.gate === "workload_benchmark")?.metrics
+  .writeOverheadPct as number | undefined;
+const SAAS_DIGEST = SAAS.report.queryProofs.find((q) => q.type === "READ");
+const signed = (n: number) => `${n >= 0 ? "+" : ""}${n}%`;
 
 const PROOF_RECEIPTS = [
   {
     tag: "FLASH SALE PR #418",
-    metric: "186.4ms -> 2.1ms (88.7x)",
-    detail: "Shared buffers dropped 97.6% · Covering partial index built CONCURRENTLY.",
+    metric: FLASH.headlineMetric,
+    detail: `Shared buffers dropped ${FLASH.report.summary.bufferReductionPct}% · ${FLASH.report.summary.locksEliminated} lock hazards removed (CONCURRENTLY, NOT VALID, lock_timeout).`,
   },
   {
     tag: "SAAS ANALYTICS PR #209",
-    metric: "312.0ms -> 4.8ms (65.0x)",
-    detail: "Rejected 4 naive indexes (+64% write hit) -> consolidated to +8.9% write delta.",
+    metric: SAAS.headlineMetric,
+    detail:
+      SAAS.report.iterations > 1 && SAAS_FIRST_WRITE !== undefined
+        ? `Iteration 1 rejected at ${signed(SAAS_FIRST_WRITE)} write cost -> ${SAAS.report.droppedIndexes?.length ?? 0} naive indexes consolidated to ${signed(SAAS.report.summary.writeOverheadPct)}.`
+        : `Verified with ${signed(SAAS.report.summary.writeOverheadPct)} write cost.`,
   },
   {
     tag: "FINTECH LEDGER PR #904",
-    metric: "0ms ACCESS EXCLUSIVE",
-    detail: "Converted full table rewrite ALTER TYPE into 3-phase Expand-Backfill-Contract.",
+    metric: LEDGER.headlineMetric,
+    detail: "Converted the full-table-rewrite ALTER TYPE into Expand (shadow column + trigger) -> Backfill -> Contract.",
   },
   {
     tag: "SEMANTIC EQUIVALENCE",
     metric: "SHA-256 Exact Match",
-    detail: "9f4b2c8e11a07d34... verified identical across 50,000 skewed Postgres rows.",
+    detail: `${SAAS_DIGEST?.beforeHash.slice(0, 16) ?? ""}... identical before and after across ${formatNum(SAAS.report.rowsSeeded)} seeded rows.`,
   },
   {
     tag: "RESILIENT FALLBACK",

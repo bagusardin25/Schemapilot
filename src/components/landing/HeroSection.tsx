@@ -13,12 +13,28 @@ import {
   Terminal,
   Zap,
 } from "lucide-react";
+import { PRESET_SCENARIOS } from "@/lib/presets";
 
 const LAYER_TILT = "rotateX(52deg) rotateZ(-36deg)";
 
+// Figures come from the featured preset's recorded run (src/lib/showcase), not from copy.
+const FEATURED = PRESET_SCENARIOS[0].report;
+const fmtMs = (n: number) => (n >= 10 ? n.toFixed(1) : n >= 1 ? n.toFixed(2) : n.toFixed(3));
+const BEFORE_MS = fmtMs(FEATURED.summary.beforeReadMs);
+const AFTER_MS = fmtMs(FEATURED.summary.afterReadMs);
+const SPEEDUP = `${FEATURED.summary.speedupMultiplier}x`;
+const FEATURED_ROWS = FEATURED.rowsSeeded.toLocaleString("en-US");
+/** The recorded run that had to self-correct (falls back to the featured one), for the iteration pill. */
+const CORRECTED = (PRESET_SCENARIOS.find((p) => p.report.iterations > 1) ?? PRESET_SCENARIOS[0]).report;
+const CORRECTED_DIGEST = (() => {
+  const h = CORRECTED.queryProofs.find((q) => q.queryId === CORRECTED.targetQueryId)?.afterHash ?? "";
+  return h ? `${h.slice(0, 8)}...${h.slice(-4)}` : null;
+})();
+const CORRECTED_LABEL = PRESET_SCENARIOS.find((p) => p.report === CORRECTED)?.shortTitle ?? "Recorded run";
+
 const HERO_STATS = [
-  { label: "Sandbox Scale", value: "50,000", sub: "skewed rows / run" },
-  { label: "Verified Speedup", value: "88.7x", sub: "EXPLAIN ANALYZE" },
+  { label: "Sandbox Scale", value: "50,000", sub: "skewed rows in the hot table" },
+  { label: "Verified Speedup", value: SPEEDUP, sub: "EXPLAIN ANALYZE" },
   { label: "Semantic Drift", value: "0.00%", sub: "SHA-256 rowset proof" },
 ];
 
@@ -56,7 +72,7 @@ function IsometricPrism3D() {
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
       role="img"
-      aria-label="Illustration of SchemaPilot's three stacked layers: an ephemeral PGlite sandbox, a 5-agent orchestrator, and 3 proof gates, ending in a verified result of 186.4 milliseconds down to 2.1 milliseconds with zero ACCESS EXCLUSIVE locks."
+      aria-label={`Illustration of SchemaPilot's three stacked layers: an ephemeral PGlite sandbox, a 5-agent orchestrator, and 3 proof gates, ending in a verified result of ${BEFORE_MS} milliseconds down to ${AFTER_MS} milliseconds with zero blocking locks.`}
       className="perspective-1000 relative mx-auto flex h-[360px] w-full max-w-[460px] items-center justify-center sm:h-[430px]"
     >
       {/* Ambient Prism Halo */}
@@ -96,7 +112,7 @@ function IsometricPrism3D() {
           <div>
             <p className="font-display text-sm font-bold text-fg">Ephemeral PGlite Engine</p>
             <p className="font-mono-code text-[10px] text-fg-subtle">
-              50,000 skewed rows · EXPLAIN BUFFERS
+              {FEATURED_ROWS} skewed rows · EXPLAIN BUFFERS
             </p>
           </div>
         </div>
@@ -146,7 +162,7 @@ function IsometricPrism3D() {
             </div>
             <div className="flex items-center justify-between text-amber-tint">
               <span>Gate 3 · Read/Write Plan</span>
-              <span>88.7x</span>
+              <span>{SPEEDUP}</span>
             </div>
           </div>
         </div>
@@ -159,17 +175,22 @@ function IsometricPrism3D() {
             VERIFIED PASS
           </div>
           <div className="mt-0.5 font-mono-code text-sm font-bold text-fg">
-            186.4ms <span className="text-ok">-&gt; 2.1ms</span>
+            {BEFORE_MS}ms <span className="text-ok">-&gt; {AFTER_MS}ms</span>
           </div>
-          <div className="font-mono-code text-[10px] text-fg-subtle">0 ACCESS EXCLUSIVE locks</div>
+          <div className="font-mono-code text-[10px] text-fg-subtle">0 blocking locks left</div>
         </div>
 
         {/* Floating Bottom-Left Self-Correction Pill (Z = 115px) */}
         <div className="absolute -bottom-6 left-1 whitespace-nowrap rounded-xl border border-amber/50 bg-overlay/95 px-3 py-2 shadow-[0_12px_32px_rgba(244,166,11,0.24)] backdrop-blur-md [transform:translate3d(0,16px,115px)] sm:-left-4 sm:[transform:translate3d(-18px,16px,115px)]">
           <div className="font-mono-code text-[10px] font-semibold text-amber-tint">
-            Iter 1 REJECTED -&gt; Iter 2 FIXED
+            {CORRECTED.iterations > 1
+              ? `Iter 1 REJECTED -> Iter ${CORRECTED.iterations} FIXED`
+              : `Verified in iteration 1`}
           </div>
-          <div className="font-mono-code text-[10px] text-fg-subtle">SHA-256: 9f4b2c8e...d118</div>
+          <div className="font-mono-code text-[10px] text-fg-subtle">
+            {CORRECTED_LABEL}
+            {CORRECTED_DIGEST ? ` · SHA-256: ${CORRECTED_DIGEST}` : ""}
+          </div>
         </div>
       </motion.div>
     </div>
@@ -217,7 +238,7 @@ export function HeroSection() {
               Stop shipping blind AI SQL guesses.{" "}
               <span className="font-semibold text-fg">SchemaPilot</span> spins up an isolated
               ephemeral <span className="font-semibold text-violet">PGlite</span> database with
-              50,000 skewed rows, flags{" "}
+              50,000 skewed rows in the hot table, flags{" "}
               <span className="font-semibold text-amber-tint">ACCESS EXCLUSIVE</span> locks, proves
               SHA-256 result equivalence, and benchmarks real{" "}
               <code className="font-mono-code rounded bg-fg/[0.08] px-1.5 py-0.5 text-[14px] text-ok">

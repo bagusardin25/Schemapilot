@@ -7,10 +7,14 @@ import {
   Fingerprint,
   Info,
   RotateCcw,
+  ShieldAlert,
   ShieldCheck,
   Terminal,
 } from "lucide-react";
 import { PRESET_SCENARIOS, getReportById } from "@/lib/presets";
+import type { AuditReport, GateId } from "@/lib/types";
+import { GATE_LABELS } from "@/lib/audit-events";
+import { reportStore } from "@/server/store";
 import { formatNum } from "@/lib/utils";
 import { SqlCodeBlock } from "@/components/ui/SqlCodeBlock";
 import { StatTile } from "@/components/ui/StatTile";
@@ -25,21 +29,48 @@ type ReportPageProps = {
 const META_CHIP =
   "inline-flex items-center gap-1.5 rounded-lg border border-line bg-fg/[0.04] px-3 py-1.5";
 
+/**
+ * Audits saved by the backend (SQLite) first, then the presets' recorded showcase reports;
+ * unknown ids fall back to the featured report with a notice.
+ */
+function loadReport(id: string): { report: AuditReport; source: "audit" | "showcase" | "fallback" } {
+  const stored = /^[A-Za-z0-9_-]{6,64}$/.test(id) ? reportStore().get(id) : null;
+  if (stored) return { report: stored, source: "audit" };
+  const exact = PRESET_SCENARIOS.some((p) => p.report.id === id || p.id === id);
+  return { report: getReportById(id), source: exact ? "showcase" : "fallback" };
+}
+
+const signed = (n: number) => `${n >= 0 ? "+" : ""}${n}%`;
+
 export async function generateMetadata({ params }: ReportPageProps): Promise<Metadata> {
   const { id } = await params;
-  const report = getReportById(id);
+  const { report } = loadReport(id);
+  const verdict = report.status === "partial" ? "Partial proof" : "Verified proof";
 
   return {
     title: `${report.title} — Proof Report`,
-    description: `Verified proof: ${report.summary.speedupMultiplier}x read speedup, ${report.summary.locksEliminated} blocking locks eliminated, SHA-256 result-set equivalence across ${formatNum(report.rowsSeeded)} rows.`,
+    description: `${verdict}: ${report.summary.speedupMultiplier}x read speedup, ${report.summary.locksEliminated} blocking lock hazard(s) found, SHA-256 result-set equivalence across ${formatNum(report.rowsSeeded)} rows.`,
   };
 }
 
 export default async function ReportPermalinkPage({ params }: ReportPageProps) {
   const { id } = await params;
-  const report = getReportById(id);
-  // getReportById falls back to the featured report; say so instead of silently swapping.
-  const exactMatch = PRESET_SCENARIOS.some((p) => p.report.id === id || p.id === id);
+  const { report, source } = loadReport(id);
+  const exactMatch = source !== "fallback";
+  const partial = report.status === "partial";
+  const gatesPassed = report.gates ? report.gates.filter((g) => g.passed).length : partial ? 0 : 3;
+  const remaining = report.remainingHazards ?? (partial ? undefined : 0);
+  const budget = report.writeBudgetPct;
+  const rerunHref =
+    source === "audit" && !PRESET_SCENARIOS.some((p) => p.id === report.presetId)
+      ? `/playground?report=${encodeURIComponent(report.id)}&autorun=1`
+      : `/playground?preset=${report.presetId}&autorun=1`;
+  const engine =
+    report.mode === "deterministic"
+      ? "Deterministic engine (no LLM)"
+      : report.mode === "hybrid"
+        ? `${report.primaryModel} + deterministic fallback`
+        : `Model: ${report.primaryModel}`;
 
   return (
     <div className="relative py-12 sm:py-16">
@@ -56,10 +87,7 @@ export default async function ReportPermalinkPage({ params }: ReportPageProps) {
 
           <div className="flex flex-wrap items-center gap-2.5">
             <CopyLinkButton label="Copy report link" />
-            <Link
-              href={`/playground?preset=${report.presetId}&autorun=1`}
-              className="primary-cta inline-flex min-h-10 items-center gap-2 px-4 py-2 text-xs"
-            >
+            <Link href={rerunHref} className="primary-cta inline-flex min-h-10 items-center gap-2 px-4 py-2 text-xs">
               <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Re-Run Live in Sandbox</span>
               <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -78,21 +106,39 @@ export default async function ReportPermalinkPage({ params }: ReportPageProps) {
           </p>
         )}
 
-        {/* Verified Proof Receipt Banner */}
-        <div className="mt-6 rounded-3xl border border-ok-solid/40 bg-surface bg-gradient-to-br from-ok-solid/15 via-transparent to-transparent p-6 shadow-card sm:p-8">
+        {/* Proof Receipt Banner */}
+        <div
+          className={
+            partial
+              ? "mt-6 rounded-3xl border border-amber/40 bg-surface bg-gradient-to-br from-amber/15 via-transparent to-transparent p-6 shadow-card sm:p-8"
+              : "mt-6 rounded-3xl border border-ok-solid/40 bg-surface bg-gradient-to-br from-ok-solid/15 via-transparent to-transparent p-6 shadow-card sm:p-8"
+          }
+        >
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span className="tinted tone-ok tone-text inline-flex items-center gap-2 rounded-full px-3 py-1 font-mono-code text-xs font-bold">
-              <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-              VERIFIED PASS · ALL 3 DETERMINISTIC GATES PASSED
-            </span>
+            {partial ? (
+              <span className="tinted tone-amber tone-text inline-flex items-center gap-2 rounded-full px-3 py-1 font-mono-code text-xs font-bold">
+                <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+                PARTIAL PROOF · {gatesPassed}/3 GATES PASSED IN THE BEST ITERATION
+              </span>
+            ) : (
+              <span className="tinted tone-ok tone-text inline-flex items-center gap-2 rounded-full px-3 py-1 font-mono-code text-xs font-bold">
+                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                VERIFIED PASS · ALL 3 DETERMINISTIC GATES PASSED
+              </span>
+            )}
             <span className="font-mono-code text-xs text-fg-subtle">
               Report ID: <strong className="text-fg">{report.id}</strong>
+              {source === "showcase" && " · recorded preset run"}
             </span>
           </div>
 
           <h1 className="mt-4 font-display text-2xl font-bold text-fg sm:text-4xl">
             {report.title}
           </h1>
+
+          {report.executiveSummary && (
+            <p className="mt-3 max-w-4xl text-sm leading-relaxed text-fg-muted">{report.executiveSummary}</p>
+          )}
 
           <ul className="mt-4 flex flex-wrap gap-2.5 font-mono-code text-xs text-fg-muted">
             <li className={META_CHIP}>
@@ -101,9 +147,13 @@ export default async function ReportPermalinkPage({ params }: ReportPageProps) {
             </li>
             <li className={META_CHIP}>
               <RotateCcw className="h-3.5 w-3.5 text-amber" aria-hidden="true" />
-              Self-corrected in {report.iterations}/{report.maxIterations} iterations
+              {partial
+                ? `Best of ${report.iterations}/${report.maxIterations} iterations`
+                : report.iterations > 1
+                  ? `Self-corrected in ${report.iterations}/${report.maxIterations} iterations`
+                  : `Passed in iteration 1/${report.maxIterations}`}
             </li>
-            <li className={META_CHIP}>Model: {report.primaryModel}</li>
+            <li className={META_CHIP}>{engine}</li>
             <li className={META_CHIP}>
               Total Time: {(report.totalDurationMs / 1000).toFixed(2)}s
             </li>
@@ -129,19 +179,41 @@ export default async function ReportPermalinkPage({ params }: ReportPageProps) {
               size="lg"
               tone="amber"
               label="Write Impact"
-              value={`+${report.summary.writeOverheadPct}%`}
-              note="Within <=25% cap"
-              noteOk
+              value={signed(report.summary.writeOverheadPct)}
+              note={
+                budget === undefined
+                  ? "Per-row write cost"
+                  : report.summary.writeOverheadPct <= budget
+                    ? `Within <= ${budget}% budget`
+                    : `Over the ${budget}% budget`
+              }
+              noteOk={budget === undefined || report.summary.writeOverheadPct <= budget}
             />
             <StatTile
               size="lg"
               tone="neutral"
               label="Blocking Locks"
-              value={`${report.summary.locksEliminated} -> 0`}
-              note="Rollback Verified"
-              noteOk
+              value={`${report.summary.locksEliminated} -> ${remaining ?? "?"}`}
+              note={remaining === 0 ? "Rollback Verified" : "Blocking hazards remain"}
+              noteOk={remaining === 0}
             />
           </dl>
+
+          {report.gates && report.gates.length > 0 && (
+            <ul className="mt-5 grid grid-cols-1 gap-2 md:grid-cols-3">
+              {report.gates.map((g) => (
+                <li
+                  key={g.gate}
+                  className={`tinted ${g.passed ? "tone-ok" : "tone-bad"} rounded-xl p-3 text-xs leading-relaxed`}
+                >
+                  <p className="tone-text font-mono-code font-bold">
+                    {g.passed ? "PASS" : "REJECTED"} · {GATE_LABELS[g.gate as GateId]}
+                  </p>
+                  {g.reason && <p className="mt-1 text-fg-muted">{g.reason}</p>}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
 
         {/* EXPLAIN Tree & Workload Chart */}

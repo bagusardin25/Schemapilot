@@ -6,6 +6,21 @@ import { TiltCard3D } from "@/components/ui/TiltCard3D";
 import { Modal, ModalCloseButton } from "@/components/ui/Modal";
 import { ArrowUpRight, CheckCircle2, Fingerprint, Gauge, Lock, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { getPresetById } from "@/lib/presets";
+
+// Snippets and metrics are taken from the presets' recorded runs (src/lib/showcase).
+const FLASH = getPresetById("flash-sale-lock").report;
+const SAAS = getPresetById("saas-analytics-bottleneck").report;
+const LEDGER = getPresetById("fintech-ledger-migration").report;
+const SAAS_Q1 = SAAS.queryProofs.find((q) => q.type === "READ") ?? SAAS.queryProofs[0];
+const LEDGER_READ = LEDGER.queryProofs.find((q) => q.type === "READ") ?? LEDGER.queryProofs[0];
+const LEDGER_BUDGET = LEDGER.writeBudgetPct ?? 75;
+const FLASH_EXPAND = FLASH.expandMigrationSql
+  .split("\n")
+  .filter((l) => l.trim() && !l.trim().startsWith("--"))
+  .slice(0, 6)
+  .join("\n");
+const pad = (s: string, n: number) => s.padEnd(n);
 
 interface GateModalItem {
   id: string;
@@ -35,9 +50,7 @@ const PROOF_GATES: GateModalItem[] = [
       "Enforces lock_timeout = '2s' and separates Expand (NOT VALID) from Contract (VALIDATE CONSTRAINT).",
       "Executes the generated rollback script live to prove lossless recovery before approval.",
     ],
-    codeSnippet: `SET lock_timeout = '2s';
-ALTER TABLE orders ADD CONSTRAINT chk_pos CHECK (total_cents > 0) NOT VALID;
-CREATE INDEX CONCURRENTLY idx_orders_active ON orders(status, created_at DESC);`,
+    codeSnippet: FLASH_EXPAND,
     ctaHref: "/playground?preset=flash-sale-lock",
   },
   {
@@ -46,17 +59,17 @@ CREATE INDEX CONCURRENTLY idx_orders_active ON orders(status, created_at DESC);`
     title: "SHA-256 Equivalence Proof",
     subtitle: "Zero Semantic Drift Across Query Rewrites",
     accent: "purple",
-    metric: "100% Rowset Hash Match",
+    metric: SAAS_Q1?.matched ? "100% Rowset Hash Match" : "Rowset Hash Compared",
     summary:
       "LLMs routinely break NULL handling or JOIN cardinality when rewriting slow SQL. Gate 2 proves the rewritten query returns the exact same dataset.",
     bullets: [
-      "Executes original and rewritten READ queries on the identical 50,000-row seeded snapshot.",
+      "Executes original and rewritten READ queries on the identical seeded snapshot.",
       "Canonically sorts rows and computes SHA-256 digests + exact row counts.",
       "Immediately REJECTS any rewrite with even a 1-row mismatch and loops back to OptimizerAgent.",
     ],
-    codeSnippet: `BEFORE: 50 rows · sha256 = 9f4b2c8e11a07d34c5e8a912f0b4d118
-AFTER:  50 rows · sha256 = 9f4b2c8e11a07d34c5e8a912f0b4d118
-VERDICT: EXACT_MATCH (0.00% semantic drift)`,
+    codeSnippet: `BEFORE: ${SAAS_Q1.beforeRows} rows · sha256 = ${SAAS_Q1.beforeHash.slice(0, 32)}
+AFTER:  ${SAAS_Q1.afterRows} rows · sha256 = ${SAAS_Q1.afterHash.slice(0, 32)}
+VERDICT: ${SAAS_Q1.matched ? "EXACT_MATCH (0.00% semantic drift)" : "MISMATCH"}`,
     ctaHref: "/playground?preset=saas-analytics-bottleneck",
   },
   {
@@ -65,16 +78,16 @@ VERDICT: EXACT_MATCH (0.00% semantic drift)`,
     title: "50k-Row EXPLAIN Tradeoff",
     subtitle: "Real Read Speedup vs. Write Amplification Budget",
     accent: "emerald",
-    metric: "88.7x Read · <=25% Write",
+    metric: `${LEDGER.summary.speedupMultiplier}x Read · ${LEDGER.summary.writeOverheadPct >= 0 ? "+" : ""}${LEDGER.summary.writeOverheadPct}% Write`,
     summary:
       "Benchmarks the full Read + Write workload via median EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) after ANALYZE on realistic skewed tables.",
     bullets: [
-      "Seeds 25,000-50,000 skewed rows via generate_series() in <1s so Postgres planner behaves like production.",
+      "Seeds tens of thousands of skewed rows via generate_series() in about a second so the Postgres planner behaves like production.",
       "Verifies real execution time reduction & shared buffer block drops (Seq Scan -> Index Only Scan).",
-      "Rejects over-indexing if INSERT/UPDATE latency regresses beyond the +25% write budget.",
+      `Rejects over-indexing when the per-row write cost of INSERT/UPDATE grows beyond the +${LEDGER_BUDGET}% budget (configurable).`,
     ],
-    codeSnippet: `Q1 READ:  186.4ms (2,594 buffers) -> 2.1ms (62 buffers)  [88.7x FASTER]
-W1 WRITE: 0.95ms  -> 0.99ms                              [+4.2% PASS]`,
+    codeSnippet: `${pad(`${LEDGER_READ.queryId} READ:`, 10)}${LEDGER_READ.beforeMs}ms (${LEDGER_READ.beforeBuffers} buffers) -> ${LEDGER_READ.afterMs}ms (${LEDGER_READ.afterBuffers} buffers)  [${LEDGER.summary.speedupMultiplier}x FASTER]
+${pad("WRITES:", 10)}${LEDGER.summary.writeOverheadPct >= 0 ? "+" : ""}${LEDGER.summary.writeOverheadPct}% per-row cost (budget +${LEDGER_BUDGET}%)  [${LEDGER.summary.writeOverheadPct <= LEDGER_BUDGET ? "PASS" : "REJECTED"}]`,
     ctaHref: "/playground?preset=fintech-ledger-migration",
   },
 ];
