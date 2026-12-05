@@ -11,14 +11,11 @@ import {
   Download,
   ExternalLink,
   FileCode2,
-  Fingerprint,
-  Gauge,
   GitPullRequest,
   History,
   Info,
   KeyRound,
   Loader2,
-  Lock,
   Play,
   RotateCcw,
   ShieldAlert,
@@ -39,6 +36,7 @@ import { EquivalenceTable } from "./EquivalenceTable";
 import { ExplainTreeDiff } from "./ExplainTreeDiff";
 import { ByokModal, GitHubPrModal } from "./Modals";
 import { useLiveAudit, type SqlField } from "./useLiveAudit";
+import { loadLocalReport } from "@/lib/local-reports";
 
 const PASSED_AGENTS: Record<AgentId, AgentStatus> = {
   profiler: "passed",
@@ -66,9 +64,9 @@ type EditorTab = "schema" | "migration" | "workload";
 type ProofTab = "performance" | "migration" | "equivalence" | "export";
 
 const EDITOR_TABS: TabItem<EditorTab>[] = [
-  { id: "schema", label: "Schema DDL" },
-  { id: "migration", label: "Proposed Migration" },
-  { id: "workload", label: "Workload SQL" },
+  { id: "schema", label: "Schema" },
+  { id: "migration", label: "Migration" },
+  { id: "workload", label: "Workload" },
 ];
 
 const FIELD_TAB: Record<SqlField, EditorTab> = {
@@ -78,14 +76,14 @@ const FIELD_TAB: Record<SqlField, EditorTab> = {
 };
 
 const PROOF_TABS: TabItem<ProofTab>[] = [
-  { id: "performance", label: "Performance Proof", icon: Gauge },
-  { id: "migration", label: "Zero-Downtime Diff", icon: Lock },
-  { id: "equivalence", label: "SHA-256 Receipt", icon: Fingerprint },
-  { id: "export", label: "PR Review Export", icon: GitPullRequest },
+  { id: "performance", label: "Performance" },
+  { id: "migration", label: "Migration" },
+  { id: "equivalence", label: "Equivalence" },
+  { id: "export", label: "PR review" },
 ];
 
 const TOOLBAR_BUTTON =
-  "inline-flex min-h-10 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors sm:min-h-9";
+  "inline-flex min-h-10 items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors sm:min-h-9";
 
 const EDITOR_LINE_HEIGHT_PX = 24;
 
@@ -201,7 +199,8 @@ export function PlaygroundConsole() {
     revealPipeline();
   }
 
-  // Entry points: ?report=<id> loads a saved audit's inputs; ?autorun=1 starts right away.
+  // Entry points: ?report=<id> loads a saved audit's inputs (from the server's store, else the
+  // copy this browser kept); ?autorun=1 starts right away.
   useEffect(() => {
     if (autorunRef.current) return;
     autorunRef.current = true;
@@ -210,19 +209,20 @@ export function PlaygroundConsole() {
     if (reportId) {
       void (async () => {
         const res = await fetch(`/api/audits/${encodeURIComponent(reportId)}`, { cache: "no-store" }).catch(() => null);
-        const body = res?.ok ? ((await res.json()) as { report?: AuditReport | null }) : null;
-        const inputs = body?.report?.inputs;
+        const body = res?.ok ? ((await res.json().catch(() => null)) as { report?: AuditReport | null } | null) : null;
+        const report = body?.report ?? loadLocalReport(reportId);
+        const inputs = report?.inputs;
         if (!inputs) return;
-        const preset = PRESET_SCENARIOS.find((p) => p.id === body?.report?.presetId);
+        const preset = PRESET_SCENARIOS.find((p) => p.id === report?.presetId);
         if (preset) setSelectedPresetId(preset.id);
         setSchemaSql(inputs.schemaSql);
         setMigrationSql(inputs.migrationSql);
         setWorkloadSql(inputs.workloadSql);
-        setLinkedPrUrl(body?.report?.prUrl ?? "");
+        setLinkedPrUrl(report?.prUrl ?? "");
         setLoadedFromReport(reportId);
         if (autorun) {
           setRunInputs({ schemaSql: inputs.schemaSql, migrationSql: inputs.migrationSql, workloadSql: inputs.workloadSql });
-          void start({ presetId: preset?.id, ...inputs, prUrl: body?.report?.prUrl || undefined }, undefined);
+          void start({ presetId: preset?.id, ...inputs, prUrl: report?.prUrl || undefined }, undefined);
           revealPipeline();
         }
       })();
@@ -417,22 +417,26 @@ export function PlaygroundConsole() {
   return (
     <div className="pb-16 pt-6">
       <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8">
-        <h1 className="sr-only">Audit Playground</h1>
         <p role="status" className="sr-only">
           {liveMessage}
         </p>
 
         {/* Top Console Toolbar */}
-        <div className="panel mb-5 flex flex-wrap items-center justify-between gap-3 p-3.5">
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b border-line pb-5">
+          <div className="order-1 min-w-0">
+            <h1 className="text-xl font-semibold tracking-[-0.02em] text-fg">Audit playground</h1>
+            <p className="mt-1 hidden text-sm text-fg-muted sm:block">
+              Pick a recorded scenario or paste your own SQL, then run the audit in a fresh sandbox.
+            </p>
+          </div>
+
           {/* Preset Switcher Pills */}
           <div
             role="group"
             aria-label="Preset scenarios"
-            className="flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center"
+            className="order-3 flex w-full min-w-0 basis-full flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center"
           >
-            <span className="font-mono-code text-[11px] font-bold uppercase tracking-wider text-amber">
-              1-Click Presets:
-            </span>
+            <span className="text-xs text-fg-subtle sm:mr-1">Scenario</span>
             {/* One swipeable row on phones (keeps the editor and Run button on the first
                 screen); from `sm` the buttons join the wrapping toolbar row. */}
             <div className="-mx-3.5 -my-1 flex gap-2 overflow-x-auto px-3.5 py-1 [scrollbar-width:none] sm:contents [&::-webkit-scrollbar]:hidden">
@@ -448,10 +452,10 @@ export function PlaygroundConsole() {
                     onClick={() => selectPreset(preset.id)}
                     className={cn(
                       TOOLBAR_BUTTON,
-                      "shrink-0 whitespace-nowrap border font-bold disabled:cursor-not-allowed disabled:opacity-60",
+                      "shrink-0 whitespace-nowrap border disabled:cursor-not-allowed disabled:opacity-60",
                       active
-                        ? "border-violet bg-brand/12 text-violet dark:bg-brand/30 dark:text-fg dark:shadow-[0_0_16px_rgba(85,34,223,0.3)]"
-                        : "border-line-strong bg-fg/[0.03] text-fg-muted hover:border-fg/35 hover:text-fg"
+                        ? "border-fg/25 bg-fg/[0.07] text-fg"
+                        : "border-line bg-transparent text-fg-muted hover:border-line-strong hover:text-fg"
                     )}
                   >
                     {preset.shortTitle}
@@ -462,7 +466,7 @@ export function PlaygroundConsole() {
           </div>
 
           {/* Right Utilities (PR Import, BYOK) */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="order-2 flex flex-wrap items-center gap-2">
             <button
               type="button"
               aria-haspopup="dialog"
@@ -471,11 +475,11 @@ export function PlaygroundConsole() {
               onClick={() => setPrModalOpen(true)}
               className={cn(
                 TOOLBAR_BUTTON,
-                "border border-line-strong bg-fg/[0.04] text-fg hover:border-violet hover:bg-fg/[0.08] disabled:cursor-not-allowed disabled:opacity-60"
+                "btn-secondary disabled:cursor-not-allowed"
               )}
             >
-              <GitPullRequest className="h-3.5 w-3.5 text-violet" aria-hidden="true" />
-              <span>Import GitHub PR</span>
+              <GitPullRequest className="h-3.5 w-3.5 text-fg-subtle" aria-hidden="true" />
+              <span>Import pull request</span>
             </button>
 
             <button
@@ -486,11 +490,11 @@ export function PlaygroundConsole() {
                 TOOLBAR_BUTTON,
                 byokKey
                   ? "tinted tone-ok tone-text"
-                  : "border border-line-strong bg-fg/[0.04] text-fg hover:border-amber hover:bg-fg/[0.08]"
+                  : "btn-secondary"
               )}
             >
-              <KeyRound className="h-3.5 w-3.5 text-amber" aria-hidden="true" />
-              <span>{byokKey ? `BYOK (${byokProvider})` : "BYOK Key"}</span>
+              <KeyRound className="h-3.5 w-3.5 text-fg-subtle" aria-hidden="true" />
+              <span>{byokKey ? `Own key · ${byokProvider}` : "Use your own key"}</span>
             </button>
           </div>
         </div>
@@ -502,25 +506,24 @@ export function PlaygroundConsole() {
             <section aria-labelledby="workbench-heading" className="panel flex flex-col p-4">
               <div className="flex items-center justify-between gap-2 border-b border-line pb-3">
                 <div className="flex min-w-0 items-center gap-2">
-                  <FileCode2 className="h-4 w-4 shrink-0 text-violet" aria-hidden="true" />
-                  <h2 id="workbench-heading" className="font-display text-sm font-bold text-fg">
-                    PostgreSQL Input Workbench
+                  <h2 id="workbench-heading" className="text-sm font-medium text-fg">
+                    SQL inputs
                   </h2>
                 </div>
                 {linkedPrUrl && (
                   <span
                     title={linkedPrUrl}
-                    className="tinted tone-violet tone-text shrink-0 rounded-full px-2.5 py-0.5 font-mono-code text-[11px] font-semibold"
+                    className="badge shrink-0"
                   >
-                    PR Loaded
+                    PR loaded
                   </span>
                 )}
               </div>
 
               {prImport && (
-                <div className="tinted tone-violet mt-3 rounded-xl p-3 text-xs leading-relaxed text-fg">
+                <div className="mt-3 rounded-lg border border-line bg-surface-2 p-3 text-xs leading-relaxed text-fg">
                   <p className="font-semibold">
-                    <span className="tone-text font-mono-code">{prImport.ref}</span> · {prImport.title}
+                    <span className="font-mono-code text-fg-muted">{prImport.ref}</span> · {prImport.title}
                   </p>
                   {prImport.source === "github" && (
                     <p className="mt-1 text-fg-muted">
@@ -539,8 +542,8 @@ export function PlaygroundConsole() {
               )}
 
               {loadedFromReport && !prImport && (
-                <p className="tinted tone-violet mt-3 flex items-start gap-2 rounded-xl p-3 text-xs text-fg">
-                  <History className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet" aria-hidden="true" />
+                <p className="mt-3 flex items-start gap-2 rounded-lg border border-line bg-surface-2 p-3 text-xs text-fg">
+                  <History className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-subtle" aria-hidden="true" />
                   <span>
                     Inputs loaded from report <code className="font-mono-code font-semibold">{loadedFromReport}</code>.
                   </span>
@@ -577,11 +580,11 @@ export function PlaygroundConsole() {
                   </span>
                   {edited && (
                     <span className="inline-flex items-center gap-2">
-                      <span className="font-semibold text-amber-tint">Edited</span>
+                      <span className="font-medium text-amber-tint">Edited</span>
                       <button
                         type="button"
                         onClick={resetEdits}
-                        className="inline-flex items-center gap-1 rounded font-semibold text-violet underline-offset-2 hover:underline"
+                        className="inline-flex items-center gap-1 rounded font-medium text-fg underline decoration-line-strong underline-offset-2 hover:decoration-current"
                       >
                         <Undo2 className="h-3 w-3" aria-hidden="true" />
                         Reset to preset
@@ -605,15 +608,13 @@ export function PlaygroundConsole() {
                       <span>
                         {audit.phase === "queued"
                           ? `Queued · position ${audit.queuePosition}`
-                          : audit.cancelling
-                            ? "Stopping…"
-                            : "Proving Inside PGlite Sandbox..."}
+                          : "Running in the sandbox…"}
                       </span>
                     </>
                   ) : (
                     <>
                       <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                      <span>Run Autonomous Audit &amp; Proof</span>
+                      <span>Run audit</span>
                     </>
                   )}
                 </button>
@@ -621,7 +622,6 @@ export function PlaygroundConsole() {
                   <button
                     type="button"
                     onClick={() => void cancel()}
-                    disabled={audit.cancelling}
                     className="btn-secondary min-h-12 shrink-0 px-4 text-sm disabled:opacity-60"
                   >
                     <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
@@ -666,10 +666,8 @@ export function PlaygroundConsole() {
                 </div>
               )}
 
-              <p className="mt-2.5 text-center font-mono-code text-[11px] leading-relaxed text-fg-subtle">
-                {audit.reconnecting
-                  ? "Connection dropped — reconnecting to the live trace…"
-                  : "Fresh in-memory PGlite per run · statement watchdog · zero external DB risk"}
+              <p className="mt-3 text-center text-xs leading-relaxed text-fg-subtle">
+                Fresh in-memory PGlite sandbox per run · nothing touches your database
                 <span className="hidden pointer-fine:inline"> · Ctrl/⌘ + Enter to run</span>
               </p>
             </section>
@@ -715,25 +713,25 @@ export function PlaygroundConsole() {
                 {activeReport && (
                   <Link
                     href={`/reports/${activeReport.id}`}
-                    className="inline-flex min-h-9 items-center gap-1 rounded font-mono-code text-xs font-semibold text-violet underline-offset-2 hover:underline"
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded text-[13px] font-medium text-fg-muted transition-colors hover:text-fg"
                   >
-                    <span>Permalink</span>
+                    <span>Open report</span>
                     <ExternalLink className="h-3 w-3" aria-hidden="true" />
                   </Link>
                 )}
               </div>
 
               {activeReport && (
-                <div className="mt-3 flex flex-wrap items-center gap-2 font-mono-code text-[11px]">
+                <div className="mt-3 flex flex-wrap items-center gap-2.5 text-xs">
                   {activeReport.status === "partial" ? (
-                    <span className="tinted tone-amber tone-text inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-bold">
+                    <span className="badge tinted tone-amber">
                       <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-                      PARTIAL PROOF · not every gate passed
+                      Partial proof · not every gate passed
                     </span>
                   ) : (
-                    <span className="tinted tone-ok tone-text inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-bold">
+                    <span className="badge tinted tone-ok">
                       <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                      VERIFIED · 3/3 gates passed
+                      Verified · 3 of 3 gates passed
                     </span>
                   )}
                   <span className="text-fg-subtle">
@@ -742,7 +740,7 @@ export function PlaygroundConsole() {
                       : "Recorded run of this preset"}
                   </span>
                   {staleRun && (
-                    <span className="tinted tone-amber tone-text inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-bold">
+                    <span className="badge tinted tone-amber">
                       <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
                       Inputs edited since this run · run again to prove them
                     </span>
@@ -755,28 +753,28 @@ export function PlaygroundConsole() {
                 {!activeReport ? (
                   audit.phase === "idle" ? (
                     <div className="flex min-h-[290px] flex-col items-center justify-center gap-3 text-center">
-                      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand/15 text-violet">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-line bg-surface-2 text-fg-muted">
                         {prImport ? (
                           <GitPullRequest className="h-5 w-5" aria-hidden="true" />
                         ) : (
                           <FileCode2 className="h-5 w-5" aria-hidden="true" />
                         )}
                       </div>
-                      <p className="font-display text-base font-bold text-fg">
+                      <p className="text-[15px] font-medium text-fg">
                         {prImport ? `Ready to prove ${prImport.ref}` : "Ready to prove your edited SQL"}
                       </p>
-                      <p className="max-w-md text-xs leading-relaxed text-fg-muted">
+                      <p className="max-w-md text-[13px] leading-relaxed text-fg-muted">
                         {prImport
                           ? "No proof exists for this pull request yet. Run the audit to seed a fresh PGlite sandbox, scan its lock levels and benchmark the patch through all three gates."
                           : "The preset's recorded run no longer matches these inputs, so it is hidden. Run the audit to measure your schema, migration and workload in a fresh PGlite sandbox."}
                       </p>
                       <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
-                        <button type="button" onClick={() => runAudit()} className="primary-cta inline-flex min-h-10 items-center gap-2 px-4 py-2 text-xs">
+                        <button type="button" onClick={() => runAudit()} className="primary-cta inline-flex min-h-10 items-center gap-2 px-4 py-2 text-[13px]">
                           <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
                           Run audit
                         </button>
                         {!prImport && (
-                          <button type="button" onClick={resetEdits} className="btn-secondary min-h-10 px-4 py-2 text-xs">
+                          <button type="button" onClick={resetEdits} className="btn-secondary min-h-10 px-4 py-2 text-[13px]">
                             <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
                             Restore preset &amp; its recorded run
                           </button>
@@ -787,7 +785,7 @@ export function PlaygroundConsole() {
                     <div className="flex min-h-[290px] flex-col items-center justify-center gap-3 text-center">
                       <div
                         className={cn(
-                          "flex h-12 w-12 items-center justify-center rounded-2xl",
+                          "flex h-11 w-11 items-center justify-center rounded-xl",
                           audit.phase === "cancelled" ? "bg-fg/[0.06] text-fg-muted" : "tinted tone-bad text-bad"
                         )}
                       >
@@ -797,28 +795,28 @@ export function PlaygroundConsole() {
                           <XCircle className="h-6 w-6" aria-hidden="true" />
                         )}
                       </div>
-                      <p className="font-display text-base font-bold text-fg">
+                      <p className="text-[15px] font-medium text-fg">
                         {audit.phase === "cancelled" ? "Audit stopped" : "The audit could not finish"}
                       </p>
                       <p className="wrap-anywhere max-w-lg font-mono-code text-xs leading-relaxed text-fg-muted">{audit.error}</p>
-                      <button type="button" onClick={() => runAudit()} className="btn-secondary min-h-10 px-4 py-2 text-xs">
+                      <button type="button" onClick={() => runAudit()} className="btn-secondary min-h-10 px-4 py-2 text-[13px]">
                         <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                         Run again
                       </button>
                     </div>
                   ) : (
                     <div className="flex min-h-[290px] flex-col items-center justify-center gap-3 text-center">
-                      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand/15 text-violet">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-line bg-surface-2 text-fg-muted">
                         <Loader2 className="h-6 w-6 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                       </div>
-                      <p className="font-display text-base font-bold text-fg">
+                      <p className="text-[15px] font-medium text-fg">
                         {audit.phase === "queued"
                           ? `Queued at position ${audit.queuePosition}`
                           : audit.phase === "completed"
                             ? "Loading the proof report…"
-                            : "Executing Closed-Loop Verification Inside PGlite..."}
+                            : "Verifying in the sandbox…"}
                       </p>
-                      <p className="max-w-md font-mono-code text-xs leading-relaxed text-fg-subtle">
+                      <p className="max-w-md text-[13px] leading-relaxed text-fg-muted">
                         {audit.phase === "queued"
                           ? "Every sandbox is busy with another audit. Yours starts automatically when one frees up."
                           : "Seeding skewed rows, scanning AST lock levels, computing SHA-256 rowset digests, and comparing EXPLAIN (ANALYZE, BUFFERS)."}
@@ -834,40 +832,40 @@ export function PlaygroundConsole() {
                         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                           <StatTile
                             tone="ok"
-                            label="Primary Speedup"
-                            value={`${activeReport.summary.speedupMultiplier}x`}
-                            note={`${activeReport.summary.beforeReadMs}ms -> ${activeReport.summary.afterReadMs}ms`}
+                            label="Read speedup"
+                            value={`${activeReport.summary.speedupMultiplier}×`}
+                            note={`${activeReport.summary.beforeReadMs} ms → ${activeReport.summary.afterReadMs} ms`}
                           />
                           <StatTile
                             tone="violet"
-                            label="Buffer Reads Drop"
-                            value={`-${activeReport.summary.bufferReductionPct}%`}
+                            label="Buffers touched"
+                            value={`−${activeReport.summary.bufferReductionPct}%`}
                             note="Shared buffer blocks"
                           />
                           <StatTile
                             tone="amber"
-                            label="Write Overhead"
+                            label="Write overhead"
                             value={signed(activeReport.summary.writeOverheadPct)}
                             note={
                               writeBudget === undefined
                                 ? "Per-row write cost"
                                 : activeReport.summary.writeOverheadPct <= writeBudget
-                                  ? `PASS (<= ${writeBudget}% budget)`
-                                  : `OVER the ${writeBudget}% budget`
+                                  ? `Within the ${writeBudget}% budget`
+                                  : `Over the ${writeBudget}% budget`
                             }
                             noteOk={writeBudget === undefined || activeReport.summary.writeOverheadPct <= writeBudget}
                           />
                           <StatTile
                             tone="neutral"
-                            label="Blocking Locks"
-                            value={`${activeReport.summary.locksEliminated} -> ${remainingHazards ?? "?"}`}
-                            note={remainingHazards === 0 ? "Zero-Downtime Safe" : "Blocking hazards remain"}
+                            label="Blocking locks"
+                            value={`${activeReport.summary.locksEliminated} → ${remainingHazards ?? "?"}`}
+                            note={remainingHazards === 0 ? "Zero-downtime safe" : "Blocking hazards remain"}
                             noteOk={remainingHazards === 0}
                           />
                         </dl>
 
                         {activeReport.executiveSummary && (
-                          <p className="rounded-xl border border-line bg-surface-2 p-3.5 text-xs leading-relaxed text-fg">
+                          <p className="rounded-lg border border-line bg-surface-2 p-4 text-[13px] leading-relaxed text-fg-muted">
                             {activeReport.executiveSummary}
                           </p>
                         )}
@@ -885,20 +883,20 @@ export function PlaygroundConsole() {
                       <div className="space-y-4">
                         {/* Lock Hazard Cards */}
                         {activeReport.lockHazards.length === 0 ? (
-                          <p className="tinted tone-ok flex items-start gap-2 rounded-xl p-3.5 text-xs text-fg">
+                          <p className="tinted tone-ok flex items-start gap-2 rounded-lg p-3.5 text-[13px] text-fg">
                             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-ok" aria-hidden="true" />
                             No blocking lock hazard in the migration as written.
                           </p>
                         ) : (
                           <ul className="space-y-2">
                             {activeReport.lockHazards.map((hazard) => (
-                              <li key={hazard.id} className="tinted tone-bad rounded-xl p-3.5">
+                              <li key={hazard.id} className="tone-bad rounded-lg border border-line bg-surface p-4">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <span className="tone-text inline-flex items-center gap-1.5 font-mono-code text-xs font-bold">
+                                  <span className="tone-text inline-flex items-center gap-1.5 font-mono-code text-xs font-medium">
                                     <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                                    {hazard.lockMode} LOCK DETECTED{hazard.rule ? ` · ${hazard.rule}` : ""}
+                                    {hazard.lockMode} lock{hazard.rule ? ` · ${hazard.rule}` : ""}
                                   </span>
-                                  <span className="tone-text rounded-full px-2 py-0.5 font-mono-code text-[11px] font-bold uppercase [background:color-mix(in_oklab,var(--tone)_20%,transparent)]">
+                                  <span className="badge tinted capitalize">
                                     {hazard.severity}
                                   </span>
                                 </div>
@@ -916,14 +914,14 @@ export function PlaygroundConsole() {
                         {/* Side-by-Side Unsafe vs Safe Expand-Contract */}
                         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
                           <SqlCodeBlock
-                            title="BEFORE (PR Migration as Written)"
-                            badge={activeReport.lockHazards.length ? "BLOCKING LOCKS" : "NO BLOCKING LOCKS"}
+                            title="Before · migration as written"
+                            badge={activeReport.lockHazards.length ? "Blocking locks" : "No blocking locks"}
                             badgeTone={activeReport.lockHazards.length ? "danger" : "emerald"}
                             code={activeReport.beforeMigrationSql}
                           />
                           <SqlCodeBlock
-                            title="AFTER Phase 1 (Expand — Zero-Downtime)"
-                            badge={gatePassed(activeReport, "lock_safety") ? "VERIFIED SAFE" : "NOT VERIFIED"}
+                            title="After · phase 1, expand"
+                            badge={gatePassed(activeReport, "lock_safety") ? "Verified safe" : "Not verified"}
                             badgeTone={gatePassed(activeReport, "lock_safety") ? "emerald" : "danger"}
                             code={activeReport.expandMigrationSql}
                           />
@@ -931,15 +929,15 @@ export function PlaygroundConsole() {
 
                         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
                           <SqlCodeBlock
-                            title="AFTER Phase 2 (Validate / Contract)"
-                            badge="NON-BLOCKING"
-                            badgeTone="purple"
+                            title="After · phase 2, validate and contract"
+                            badge="Non-blocking"
+                            badgeTone="neutral"
                             code={activeReport.contractMigrationSql}
                           />
                           <SqlCodeBlock
-                            title="Rollback Script (Tested Live in PGlite)"
-                            badge={gatePassed(activeReport, "lock_safety") ? "ROLLBACK PASS" : "ROLLBACK UNVERIFIED"}
-                            badgeTone={gatePassed(activeReport, "lock_safety") ? "amber" : "danger"}
+                            title="Rollback · replayed in the sandbox"
+                            badge={gatePassed(activeReport, "lock_safety") ? "Rollback verified" : "Rollback unverified"}
+                            badgeTone={gatePassed(activeReport, "lock_safety") ? "emerald" : "danger"}
                             code={activeReport.rollbackSql}
                           />
                         </div>
@@ -952,8 +950,8 @@ export function PlaygroundConsole() {
                         {allReadsMatched ? (
                           <div className="tinted tone-ok flex items-start gap-3 rounded-xl p-3.5">
                             <ShieldCheck className="h-5 w-5 shrink-0 text-ok" aria-hidden="true" />
-                            <p className="text-xs leading-relaxed">
-                              <span className="tone-text font-bold">Gate 2 Cryptographic Proof Verified:</span>{" "}
+                            <p className="text-[13px] leading-relaxed">
+                              <span className="tone-text font-medium">Gate 2 passed.</span>{" "}
                               <span className="text-fg">
                                 {readProofs.length === 1 ? "The READ query returned" : `All ${readProofs.length} READ queries returned`}{" "}
                                 byte-for-byte identical canonical rowsets across {formatNum(activeReport.rowsSeeded)} seeded rows.
@@ -963,9 +961,9 @@ export function PlaygroundConsole() {
                         ) : (
                           <div className="tinted tone-bad flex items-start gap-3 rounded-xl p-3.5">
                             <XCircle className="h-5 w-5 shrink-0 text-bad" aria-hidden="true" />
-                            <p className="text-xs leading-relaxed text-fg">
-                              <span className="tone-text font-bold">Gate 2 found a difference:</span> at least one READ query
-                              returned a different rowset after the patch. See the rows marked MISMATCH.
+                            <p className="text-[13px] leading-relaxed text-fg">
+                              <span className="tone-text font-medium">Gate 2 found a difference:</span> at least one READ query
+                              returned a different rowset after the patch. See the rows marked Mismatch.
                             </p>
                           </div>
                         )}
@@ -981,33 +979,33 @@ export function PlaygroundConsole() {
                           <button
                             type="button"
                             onClick={handleCopyMarkdown}
-                            className="primary-cta inline-flex min-h-10 items-center gap-2 px-4 py-2 text-xs"
+                            className="primary-cta inline-flex min-h-10 items-center gap-2 px-4 py-2 text-[13px]"
                           >
                             {copyState === "copied" ? (
                               <>
                                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>Copied PR Comment!</span>
+                                <span>Copied</span>
                               </>
                             ) : (
                               <>
                                 <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                                 <span>
-                                  {copyState === "failed" ? "Copy failed — select the text below" : "Copy GitHub PR Comment"}
+                                  {copyState === "failed" ? "Copy failed — select the text below" : "Copy PR comment"}
                                 </span>
                               </>
                             )}
                           </button>
 
-                          <button type="button" onClick={handleDownloadSql} className="btn-secondary min-h-10 px-4 py-2 text-xs">
-                            <Download className="h-3.5 w-3.5 text-violet" aria-hidden="true" />
-                            <span>Download .sql Bundle</span>
+                          <button type="button" onClick={handleDownloadSql} className="btn-secondary min-h-10 px-4 py-2 text-[13px]">
+                            <Download className="h-3.5 w-3.5 text-fg-subtle" aria-hidden="true" />
+                            <span>Download .sql bundle</span>
                           </button>
 
                           <Link
                             href={`/reports/${activeReport.id}`}
-                            className="tinted tone-amber tone-text inline-flex min-h-10 items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition-colors hover:[background:color-mix(in_oklab,var(--tone)_20%,transparent)]"
+                            className="btn-secondary min-h-10 px-4 py-2 text-[13px]"
                           >
-                            <span>Open Shareable Report</span>
+                            <span>Open report</span>
                             <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                           </Link>
                         </div>
@@ -1016,7 +1014,7 @@ export function PlaygroundConsole() {
                           role="region"
                           aria-label="GitHub PR review comment (Markdown)"
                           tabIndex={0}
-                          className="max-h-[440px] overflow-auto rounded-xl border border-line bg-sunken p-4 font-mono-code text-xs leading-relaxed text-fg"
+                          className="max-h-[440px] overflow-auto rounded-lg border border-line bg-sunken p-4 font-mono-code text-xs leading-relaxed text-fg"
                         >
                           <pre className="wrap-anywhere whitespace-pre-wrap">{activeReport.prReviewMarkdown}</pre>
                         </div>
@@ -1027,7 +1025,7 @@ export function PlaygroundConsole() {
               </div>
 
               {!live && (
-                <p className="mt-4 flex items-start gap-2 border-t border-line pt-3 text-[11px] leading-relaxed text-fg-subtle">
+                <p className="mt-4 flex items-start gap-2 border-t border-line pt-3 text-xs leading-relaxed text-fg-subtle">
                   <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>
                     Press <strong className="text-fg-muted">Run</strong> to execute the whole closed loop live in a fresh
