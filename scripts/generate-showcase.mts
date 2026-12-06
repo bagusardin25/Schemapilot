@@ -40,6 +40,11 @@ const SHOWCASE_IDS: Record<string, string> = {
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
 const outFlag = flags.find((f) => f.startsWith("--out="))?.slice("--out=".length);
+const budgetFlag = flags.find((f) => f.startsWith("--budget="))?.slice("--budget=".length);
+const writeBudgetPct = budgetFlag ? Number.parseInt(budgetFlag, 10) : undefined;
+if (budgetFlag && (!Number.isFinite(writeBudgetPct) || writeBudgetPct! < 10 || writeBudgetPct! > 200)) {
+  throw new Error(`Invalid --budget value: ${budgetFlag} (expected 10-200)`);
+}
 const outDir = outFlag ? path.resolve(outFlag) : path.join(root, "src", "lib", "showcase");
 fs.mkdirSync(outDir, { recursive: true });
 
@@ -56,7 +61,14 @@ for (const preset of PRESET_SCENARIOS) {
   if (only && preset.id !== only) continue;
   const id = SHOWCASE_IDS[preset.id];
   if (!id) throw new Error(`No showcase id for preset ${preset.id}`);
-  const req = { presetId: preset.id, schemaSql: preset.schemaSql, migrationSql: preset.migrationSql, workloadSql: preset.workloadSql, prUrl: preset.samplePrUrl };
+  const req = {
+    presetId: preset.id,
+    schemaSql: preset.schemaSql,
+    migrationSql: preset.migrationSql,
+    workloadSql: preset.workloadSql,
+    prUrl: preset.samplePrUrl,
+    ...(writeBudgetPct ? { writeBudgetPct } : {}),
+  };
   const run = new AuditRun(id, auditTitle(req), preset.id);
   const t0 = Date.now();
   await executeAudit(run, req, null);
