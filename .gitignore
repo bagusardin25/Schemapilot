@@ -14,5 +14,9 @@ out/
 
 .vercel
 
-# Internal audit notes (weaknesses and reproduction cases); not for the public repository
+# Demo-video workspace and generated assets stay local
+video/
+
+# Internal audit & video-strategy notes; not for the public repository
 AUDIT_PROJECT.md
+docs/VIDEO_DEMO_STRATEGY.md

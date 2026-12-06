@@ -2,6 +2,13 @@
 
 **The autonomous PostgreSQL migration & workload guard that proves its fixes.**
 
+[![Live App](https://img.shields.io/badge/Live_App-schemapilot--seven.vercel.app-4fae7c?style=flat-square)](https://schemapilot-seven.vercel.app)
+[![CI](https://github.com/bagusardin25/Schemapilot/actions/workflows/ci.yml/badge.svg)](https://github.com/bagusardin25/Schemapilot/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-8fb2dc?style=flat-square)](LICENSE)
+
+> **Try it live (no login required):** <https://schemapilot-seven.vercel.app> · Paste any SQL or import a public GitHub PR directly in the browser.  
+> **Demo video:** _YouTube link to be added after final take upload._
+
 SchemaPilot audits a PostgreSQL migration together with the queries it has to serve. It replays both inside a throwaway PostgreSQL sandbox ([PGlite](https://pglite.dev), real Postgres compiled to WASM) seeded with tens of thousands of skewed rows. Then it rewrites the migration into a zero-downtime patch with better indexes and queries. No patch counts as fixed until it passes **three deterministic, non-LLM verification gates**. A rejected patch goes back to the optimizer with the exact diagnostic, up to 3 iterations.
 
 - **Lock safety:** finds `ACCESS EXCLUSIVE` hazards, table rewrites and blocking index builds, then rewrites them as expand → backfill → contract with `CONCURRENTLY`, `NOT VALID` + `VALIDATE`, `lock_timeout` and a rollback that is actually executed.
@@ -25,6 +32,7 @@ It runs **without any API key**. When no LLM is configured every agent falls bac
 - [Screenshots](#screenshots)
 - [Recorded results](#recorded-results)
 - [Quick start](#quick-start)
+- [CI & GitHub Actions](#ci--github-actions)
 - [Configuration](#configuration)
 - [HTTP API](#http-api)
 - [The three gates](#the-three-gates)
@@ -62,40 +70,40 @@ Every step streams live to the UI over Server-Sent Events.
 
 ## Screenshots
 
-Both screens show the recorded run of the flash-sale preset. The images follow your GitHub theme.
+Both screens show the recorded 3-iteration LLM self-correction run of the SaaS analytics preset. The images follow your GitHub theme.
 
 <table>
   <tr>
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/playground-dark.png">
-        <img src="docs/screenshots/playground-light.png" alt="Audit playground: SQL inputs on the left, the audit run with its five agents, three gate verdicts and tool trace on the right.">
+        <img src="docs/screenshots/playground-light.png" alt="Audit playground: SQL inputs and write-budget selector on the left; the 5-agent audit run, 3 gate verdicts, self-correction banner and tool trace on the right.">
       </picture>
     </td>
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/report-dark.png">
-        <img src="docs/screenshots/report-light.png" alt="Proof report: verdict badge, executive summary, four headline figures and the three gate verdicts.">
+        <img src="docs/screenshots/report-light.png" alt="Proof report: verdict badge, Download .sql and Copy PR comment actions, executive summary, four headline figures and the three gate verdicts.">
       </picture>
     </td>
   </tr>
   <tr>
-    <td valign="top"><strong>Audit playground</strong> (<code>/playground</code>). Paste the schema, migration and workload, or import a public pull request, then watch each agent, gate verdict and tool call arrive live.</td>
-    <td valign="top"><strong>Proof report</strong> (<code>/reports/[id]</code>). The shareable permalink: headline figures, gate verdicts, <code>EXPLAIN</code> plans, the zero-downtime patch with its rollback, and the SHA-256 receipts.</td>
+    <td valign="top"><strong>Audit playground</strong> (<code>/playground</code>). Paste the schema, migration and workload, or import a public pull request, choose Gate 3's write budget, then watch each agent, gate verdict and tool call arrive live.</td>
+    <td valign="top"><strong>Proof report</strong> (<code>/reports/[id]</code>). Headline figures, gate verdicts, self-correction loop timeline &amp; query rewrites, <code>EXPLAIN</code> plans, downloadable zero-downtime SQL bundle, and SHA-256 receipts.</td>
   </tr>
 </table>
 
 ## Recorded results
 
-The three built-in presets were recorded by the real engine in deterministic mode (`scripts/generate-showcase.mts`). The landing page, `/scenarios` and the preset permalinks display these recordings. Timings are measurements and vary slightly between machines and runs.
+The three built-in presets were recorded by the real engine with live LLM agents (`scripts/generate-showcase.mts --llm`). The landing page, `/scenarios` and the preset permalinks display these recordings. Timings are measurements and vary slightly between machines and runs.
 
-| Preset | Read (target query) | Speedup | Write cost (budget +75%) | Lock hazards | Rows seeded | Iterations |
+| Preset | Read (target query) | Speedup | Write cost (budget) | Lock hazards | Rows seeded | Iterations & models |
 | --- | --- | --- | --- | --- | --- | --- |
-| E-Commerce Flash Sale Lock Disaster | 5.404 → 0.228 ms | 23.7x | +36% | 3 → 0 | 55,000 | 1 |
-| Multi-Tenant SaaS Analytics Bottleneck | 19.055 → 1.756 ms | 10.9x | +50.3% | 4 → 0 | 40,025 | 2 (iteration 1 rejected at +83.6% write) |
-| Fintech Ledger Migration | 1.665 → 0.026 ms | 64x | +54.4% | 2 → 0 | 30,000 | 1 |
+| E-Commerce Flash Sale Lock Disaster | 5.445 → 0.316 ms | 17.2x | +31.8% (budget +75%) | 3 → 0 | 55,000 | 1 (`gemini-4-hydrogen`, `deepseek-v4-flash`, `gpt-6-luna`, `gpt-6.1-sol` · 8,169 tok) |
+| Multi-Tenant SaaS Analytics Bottleneck | 18.929 → 7.762 ms | 2.4x (−85.7% buffers) | +2.2% (budget +25%) | 4 → 0 | 40,025 | 3 · Iter 1 rejected (+92.2%), Iter 2 rejected (+51.1%), Iter 3 verified query-rewrite only (15,506 tok) |
+| Fintech Ledger Migration | 1.936 → 0.050 ms | 38.7x | +47.8% (budget +75%) | 2 → 0 | 30,000 | 1 (`gpt-6-luna`, `deepseek-v4-flash`, `gpt-6.1-sol` · 6,755 tok) |
 
-A full deterministic audit takes about 3.5–6.1 s on a laptop. Seeding itself takes 170–468 ms.
+Without LLM keys, the same closed loop runs in deterministic mode in ~4–7 s per audit on a laptop (seeding takes 170–620 ms).
 
 ## Quick start
 
@@ -115,8 +123,29 @@ Open <http://localhost:3000>. Pick a preset in the **Playground** and press **Ru
 | `npm run build` | Production build |
 | `npm start` | Production server (honours `PORT`) |
 | `npm run typecheck` | `tsc --noEmit` |
-| `npm test` | Unit tests (provider routing, optimizer loop, report headline figures) and end-to-end audits on the real PGlite sandbox; no API key needed |
-| `npx tsx scripts/generate-showcase.mts [presetId]` | Re-records the preset runs into `src/lib/showcase/*.json` |
+| `npm test` | 48 unit & end-to-end tests (provider routing, optimizer loop, synthesis anti-hallucination guard, PR importer/HTTP hardening, CI CLI, and live PGlite sandbox audits; no API key needed) |
+| `npm run audit:ci -- ...` | Standalone CI/CLI audit (no running server or external DB required); exits `0` on verified, `1` on partial, `2` on input error |
+| `npx tsx scripts/generate-showcase.mts [--llm] [--budget=N] [presetId]` | Re-records the preset runs into `src/lib/showcase/*.json` |
+
+## CI & GitHub Actions
+
+SchemaPilot also runs as a standalone CLI inside CI with **no external database or running web server** — PGlite boots in-process inside the runner:
+
+```bash
+# Audit local SQL files and export the PR review + runnable SQL bundle (rollback commented out)
+npm run audit:ci -- \
+  --schema db/schema.sql \
+  --migration db/migrations/0042.sql \
+  --workload queries/hot.sql \
+  --budget 50 \
+  --out-md schemapilot-review.md \
+  --out-sql schemapilot-patch.sql
+
+# Or audit a public GitHub PR directly (add --llm to use configured provider keys)
+npm run audit:ci -- --pr https://github.com/owner/repo/pull/42 --budget 25 --out-md review.md
+```
+
+Exit codes: `0` when all 3 gates pass (`verified`), `1` when the migration fails one or more gates (`partial`, blocking merge), and `2` on invalid SQL or input errors. See [`docs/examples/schemapilot-pr.yml`](docs/examples/schemapilot-pr.yml) for a copy-paste GitHub Actions workflow that runs on every `*.sql` pull request, posts the proof comment via `gh pr comment`, and uploads the verified patch artifact.
 
 ### Writing a workload
 
@@ -271,8 +300,13 @@ src/
     ├── rate-limit.ts         # Sliding-window limiter
     ├── store.ts              # SQLite report store
     └── health.ts             # Health snapshot
-scripts/generate-showcase.mts # Records the preset runs
-docs/screenshots/             # Images used in this README
+scripts/
+├── ci-audit.mts              # Standalone CI/CLI migration auditor
+├── generate-showcase.mts     # Records the preset runs
+└── vercel-env-push.mjs       # Pushes local secrets to Vercel
+docs/
+├── examples/schemapilot-pr.yml # Copy-paste GitHub Actions PR workflow
+└── screenshots/              # Images used in this README
 ```
 
 ## Deployment

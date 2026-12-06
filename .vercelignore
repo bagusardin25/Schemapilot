@@ -4,3 +4,6 @@
 *.db-wal
 *.db-shm
 tsconfig.tsbuildinfo
+
+# Demo-video workspace (Remotion project, screen captures, renders): not part of the app.
+video/
