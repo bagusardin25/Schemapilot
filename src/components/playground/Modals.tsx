@@ -206,6 +206,12 @@ export function ByokModal({
   const trimmed = draftKey.trim();
   const formatOk = !trimmed || activeProvider.pattern.test(trimmed);
 
+  function handleClose() {
+    setSelectedProvider(provider);
+    setDraftKey(apiKey);
+    onClose();
+  }
+
   function handleSave(e: React.FormEvent) {
     e.preventDefault();
     if (!formatOk) return;
@@ -216,7 +222,7 @@ export function ByokModal({
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={handleClose}
       labelledBy="byok-dialog-title"
       describedBy="byok-dialog-desc"
       className="max-w-md"
@@ -236,7 +242,7 @@ export function ByokModal({
               </p>
             </div>
           </div>
-          <ModalCloseButton onClose={onClose} />
+          <ModalCloseButton onClose={handleClose} />
         </div>
 
         <form onSubmit={handleSave} className="mt-5 space-y-4">

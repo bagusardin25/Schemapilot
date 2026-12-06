@@ -10,6 +10,7 @@ import { CopyLinkButton } from "@/components/ui/CopyLinkButton";
 import { ExplainTreeDiff } from "@/components/playground/ExplainTreeDiff";
 import { EquivalenceTable } from "@/components/playground/EquivalenceTable";
 import { CopyPrCommentButton } from "./CopyPrCommentButton";
+import { DownloadSqlButton } from "./DownloadSqlButton";
 import { contractPhaseLabel, expandPhaseLabel } from "./patch-sql";
 import { bufferHeadline, readHeadline, writeHeadline } from "./headline";
 import { LoopEvidence } from "./LoopEvidence";
@@ -93,6 +94,7 @@ export function ReportView({ report, source }: { report: AuditReport; source: Re
           <div className="flex flex-wrap items-center gap-2.5">
             {!ephemeral && <CopyLinkButton label="Copy report link" />}
             {report.prReviewMarkdown && <CopyPrCommentButton markdown={report.prReviewMarkdown} />}
+            <DownloadSqlButton report={report} />
             <Link
               href={rerunHref}
               className="primary-cta group inline-flex min-h-10 items-center gap-2 px-4 py-2 text-[13px]"

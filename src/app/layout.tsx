@@ -33,17 +33,20 @@ const SITE_DESCRIPTION =
 // Absolute URLs in link previews need the public origin: set NEXT_PUBLIC_SITE_URL, or let Vercel's
 // production domain fill it in.
 const siteUrl =
-  process.env.NEXT_PUBLIC_SITE_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : undefined);
+  process.env.NEXT_PUBLIC_SITE_URL ??
+  (process.env.VERCEL_PROJECT_PRODUCTION_URL
+    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+    : "https://schemapilot-seven.vercel.app");
 
 export const metadata: Metadata = {
-  ...(siteUrl ? { metadataBase: new URL(siteUrl) } : {}),
+  metadataBase: new URL(siteUrl),
   title: {
     default: SITE_TITLE,
     template: "%s | SchemaPilot",
   },
   description: SITE_DESCRIPTION,
   openGraph: { type: "website", siteName: "SchemaPilot", title: SITE_TITLE, description: SITE_DESCRIPTION },
-  twitter: { card: "summary", title: SITE_TITLE, description: SITE_DESCRIPTION },
+  twitter: { card: "summary_large_image", title: SITE_TITLE, description: SITE_DESCRIPTION },
 };
 
 export const viewport: Viewport = {

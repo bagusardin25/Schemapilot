@@ -352,8 +352,12 @@ export function AuditReplay() {
                     {event.tool ?? event.agent.split(" · ")[0]}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-fg-muted">{event.message}</span>
-                  <span className="w-12 shrink-0 text-right font-mono-code text-[11.5px] text-fg-subtle">
-                    {event.durationMs !== undefined ? `${event.durationMs} ms` : ""}
+                  <span className="w-16 shrink-0 whitespace-nowrap text-right font-mono-code text-[11.5px] text-fg-subtle">
+                    {event.durationMs !== undefined
+                      ? event.durationMs >= 1000
+                        ? `${(event.durationMs / 1000).toFixed(1)} s`
+                        : `${event.durationMs} ms`
+                      : ""}
                   </span>
                 </li>
               ))}

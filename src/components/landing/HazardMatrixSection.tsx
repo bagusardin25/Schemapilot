@@ -102,14 +102,22 @@ const SAAS_PROOF =
 /** The lines the recorded rewrite changed, as written and as rewritten. */
 const SAAS_REWRITE_DIFF = (() => {
   if (!SAAS_REWRITE) return null;
-  const before = sqlLines(SAAS_REWRITE.originalSql);
-  const after = sqlLines(SAAS_REWRITE.optimizedSql);
-  if (before.length !== after.length) return null;
-  const changed = before.flatMap((line, i) => (line.trim() === after[i].trim() ? [] : [i]));
-  if (!changed.length) return null;
+  const before = sqlLines(SAAS_REWRITE.originalSql).filter((l) => l.trim() && !l.trim().startsWith("--"));
+  const after = sqlLines(SAAS_REWRITE.optimizedSql).filter((l) => l.trim() && !l.trim().startsWith("--"));
+  if (before.length === after.length) {
+    const changed = before.flatMap((line, i) => (line.trim() === after[i].trim() ? [] : [i]));
+    if (changed.length) {
+      return {
+        before: changed.map((i) => before[i].trim()).join("\n"),
+        after: changed.map((i) => after[i].trim()).join("\n"),
+      };
+    }
+  }
+  const clipSql = (lines: string[], max = 5) =>
+    lines.length <= max ? lines.map((l) => l.trim()).join("\n") : `${lines.slice(0, max).map((l) => l.trim()).join("\n")}\n-- …`;
   return {
-    before: changed.map((i) => before[i].trim()).join("\n"),
-    after: changed.map((i) => after[i].trim()).join("\n"),
+    before: clipSql(before, 4),
+    after: clipSql(after, 5),
   };
 })();
 
@@ -118,9 +126,10 @@ const SAAS_GATE3 = gateOf(SAAS, "workload_benchmark");
 const SAAS_REJECTED = SAAS.iterationHistory?.find((i) => !i.passed);
 const SAAS_REJECTING_GATE = SAAS_REJECTED?.gates.find((g) => !g.passed);
 const SAAS_FINAL = SAAS.iterationHistory?.find((i) => i.passed);
+const SAAS_INDEX_EXCERPT = excerpt(`${SAAS.expandMigrationSql}\n${SAAS.contractMigrationSql}`, [/^CREATE\s+(UNIQUE\s+)?INDEX\b/i]);
 const SAAS_PATCH = [
-  excerpt(`${SAAS.expandMigrationSql}\n${SAAS.contractMigrationSql}`, [/^CREATE\s+(UNIQUE\s+)?INDEX\b/i]),
-  SAAS_REWRITE_DIFF ? `-- ${SAAS_REWRITE?.queryId} predicate, rewritten\n${SAAS_REWRITE_DIFF.after}` : "",
+  SAAS_INDEX_EXCERPT || (SAAS.droppedIndexes?.length ? `-- 0 new indexes (${SAAS.droppedIndexes.length} migration indexes omitted)` : ""),
+  SAAS_REWRITE_DIFF ? `-- ${SAAS_REWRITE?.queryId}, rewritten\n${SAAS_REWRITE_DIFF.after}` : "",
 ]
   .filter(Boolean)
   .join("\n");

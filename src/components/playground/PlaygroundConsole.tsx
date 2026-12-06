@@ -482,7 +482,7 @@ export function PlaygroundConsole() {
                 screen); from `sm` the buttons join the wrapping toolbar row. */}
             <div className="-mx-3.5 -my-1 flex gap-2 overflow-x-auto px-3.5 py-1 [scrollbar-width:none] sm:contents [&::-webkit-scrollbar]:hidden">
               {PRESET_SCENARIOS.map((preset) => {
-                const active = preset.id === selectedPresetId;
+                const active = !prImport && !loadedFromReport && preset.id === selectedPresetId;
                 return (
                   <button
                     key={preset.id}
