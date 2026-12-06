@@ -1,0 +1,64 @@
+# Drop-in GitHub Actions workflow: copy to .github/workflows/schemapilot-pr.yml
+# Audits PostgreSQL migrations on every pull request inside an ephemeral PGlite WASM sandbox
+# (no external database required) and posts the deterministic proof report as a PR comment.
+
+name: SchemaPilot Migration Guard
+
+on:
+  pull_request:
+    paths:
+      - "**/*.sql"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  audit-migration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run SchemaPilot closed-loop migration audit
+        id: audit
+        continue-on-error: true
+        env:
+          # Optional: omit all keys to run on the 100% deterministic engine (0 LLM tokens).
+          GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GOOGLE_GENERATIVE_AI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npm run audit:ci -- \
+            --pr "${{ github.event.pull_request.html_url }}" \
+            --budget 50 \
+            --out-md schemapilot-review.md \
+            --out-sql schemapilot-patch.sql
+
+      - name: Post verified proof report to pull request
+        if: always() && hashFiles('schemapilot-review.md') != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file schemapilot-review.md
+
+      - name: Upload verified SQL patch artifact
+        if: always() && hashFiles('schemapilot-patch.sql') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: schemapilot-verified-patch
+          path: |
+            schemapilot-review.md
+            schemapilot-patch.sql
+
+      - name: Fail check when gates rejected the migration
+        if: steps.audit.outcome == 'failure'
+        run: exit 1
