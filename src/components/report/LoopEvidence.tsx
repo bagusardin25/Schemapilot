@@ -69,7 +69,8 @@ function Iteration({ it, last }: { it: IterationRecord; last: boolean }) {
 
 /**
  * What the closed loop did, read from the report: every iteration with its gate verdicts, the
- * query rewrites next to the SQL as written, and the migration indexes the patch replaced.
+ * query rewrites next to the SQL as written, and the migration indexes the patch left out
+ * (each with its reason, which says whether another index stands in).
  * Renders nothing for a single clean pass with no rewrites and no dropped indexes.
  */
 export function LoopEvidence({ report, className }: { report: AuditReport; className?: string }) {
@@ -137,7 +138,7 @@ export function LoopEvidence({ report, className }: { report: AuditReport; class
       {dropped.length > 0 && (
         <section aria-labelledby="dropped-heading">
           <h3 id="dropped-heading" className="text-sm font-medium text-fg">
-            Indexes from the migration that the patch replaces
+            Migration indexes the patch does not create
           </h3>
           <ul className="mt-3 space-y-2">
             {dropped.map((d) => (

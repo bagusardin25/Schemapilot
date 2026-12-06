@@ -73,7 +73,7 @@ export async function runLockAuditor(ctx: LlmContext, lab: AuditLab, findings: L
       description: "Production impact of lock hazards found by a deterministic classifier.",
       instructions:
         "You are LockAuditorAgent inside SchemaPilot. A deterministic classifier (non-LLM) found the lock hazards below and replayed the migration on realistic data. " +
-        "Explain each finding's impact on production traffic concretely (which workload writes/reads block, lock queueing behind ACCESS EXCLUSIVE, connection pile-ups). " +
+        "Explain each finding's impact on production traffic concretely in 1-2 concise sentences (which workload writes/reads block, lock queueing behind ACCESS EXCLUSIVE, connection pile-ups). " +
         "Do not change severities or rules. Every number you write must come from the facts.",
       prompt: [
         "## Findings",
@@ -86,7 +86,7 @@ export async function runLockAuditor(ctx: LlmContext, lab: AuditLab, findings: L
       maxOutputTokens: 2000,
     },
     (out) => {
-      const byId = new Map(out.hazards.map((h) => [h.id, oneLine(h.impact, 360)]));
+      const byId = new Map(out.hazards.map((h) => [h.id, oneLine(h.impact, 480)]));
       let enriched = 0;
       const merged = findings.map((f) => {
         const impact = byId.get(f.id);

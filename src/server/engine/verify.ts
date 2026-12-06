@@ -359,7 +359,7 @@ export async function verifyProposal(ref: VerifyReference, proposal: PatchPropos
           summary:
             cmp.missing.length || cmp.unexpected.length
               ? `Schema intent mismatch: ${[...cmp.missing, ...cmp.unexpected].slice(0, 2).join("; ")}`
-              : `Schema intent covered: ${ref.intentDiff.length} change${ref.intentDiff.length === 1 ? "" : "s"} of the migration present${cmp.replaced.length ? ` (${cmp.replaced.length} index${cmp.replaced.length === 1 ? "" : "es"} deliberately replaced)` : ""}`,
+              : `Schema intent covered: ${ref.intentDiff.length} change${ref.intentDiff.length === 1 ? "" : "s"} of the migration present${cmp.replaced.length ? ` (${cmp.replaced.length} index${cmp.replaced.length === 1 ? "" : "es"} deliberately ${proposal.indexes.some((i) => i.origin !== "user") ? "replaced" : "left out"})` : ""}`,
         });
 
         // Gate 2 · data fingerprints against the migration as written.

@@ -143,7 +143,11 @@ export function numbersGrounded(text: string, facts: Iterable<string | number>):
   });
 }
 
-/** Collapses whitespace and trims to a length. */
+/** Collapses whitespace and trims to a length, breaking at a word boundary when clipped. */
 export function oneLine(text: string, max = 400): string {
-  return text.replace(/\s+/g, " ").trim().slice(0, max);
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (clean.length <= max) return clean;
+  const cut = clean.slice(0, Math.max(1, max - 1));
+  const space = cut.lastIndexOf(" ");
+  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[,;:\-\s]+$/, "")}…`;
 }

@@ -208,6 +208,40 @@ function retarget(state: OptimizerState, from: string, to: string) {
   for (const [name, reason] of state.dropped) state.dropped.set(name, reason.replace(whole, () => to));
 }
 
+/** A reason that says another index stands in, without having to name it. */
+const REPLACEMENT_WORDING = /\b(?:replaced|superseded|consolidated|subsumed|covered|merged|folded)\s+(?:by|into|with|in)\b|\bin favou?r of\b/i;
+/** …unless it points at something that was there before the patch. */
+const EXISTING_WORDING = /\b(?:existing|already|primary key|pkey|unique constraint)\b/i;
+
+/**
+ * Why each migration index is absent, as true of THIS patch. A reason is written when the index
+ * leaves the patch and can outlive what it says: "replaced by X" stops being true once a later
+ * iteration takes X out as well (for a query rewrite, say). Such a reason is restated from the
+ * indexes the patch really builds, so no report describes an index that only a rejected
+ * iteration had.
+ */
+export function currentDropReasons(inp: OptimizerInputs, state: OptimizerState): { name: string; reason: string }[] {
+  const shipped = new Set(state.indexes.map((i) => i.name));
+  /** Index name → the last iteration whose (rejected) patch built it. */
+  const tried = new Map<string, number>();
+  for (const h of state.history) for (const i of h.proposal.indexes) tried.set(i.name, h.proposal.iteration);
+  const gone = [...new Set([...tried.keys(), ...inp.candidates.map((c) => c.name)])].filter((n) => !shipped.has(n) && !state.dropped.has(n));
+  const names = (n: string) => new RegExp(`(?<![A-Za-z0-9_])${n.replace(/[^A-Za-z0-9_]/g, "\\$&")}(?![A-Za-z0-9_])`);
+
+  return [...state.dropped].map(([name, reason]) => {
+    const own = inp.plan.userIndexes.find((u) => u.name === name);
+    const table = own ? qualified(inp.baseline, own.table) : null;
+    const onTable = table ? state.indexes.filter((i) => i.table === table) : state.indexes;
+    const named = gone.find((n) => names(n).test(reason));
+    const unnamed = !onTable.length && REPLACEMENT_WORDING.test(reason) && !EXISTING_WORDING.test(reason);
+    if (!named && !unnamed) return { name, reason };
+    const where = table ? ` on ${table}` : "";
+    const now = onTable.length ? `the patch builds ${onTable.map((i) => i.name).join(", ")}${where} instead` : `the patch builds no index${where}`;
+    const iteration = named ? tried.get(named) : undefined;
+    return { name, reason: `not created: ${now}${iteration ? ` (its replacement from iteration ${iteration} was rejected by the gates)` : ""}` };
+  });
+}
+
 /** Assembles the lock-safe patch for a state (expand / contract / rollback + rewrites). */
 export function buildProposal(
   inp: OptimizerInputs,
@@ -223,12 +257,13 @@ export function buildProposal(
   );
   const notes = [...inp.plan.notes, ...patch.notes];
   const optimizedQueries = stateRewrites(inp, state);
+  const droppedIndexes = currentDropReasons(inp, state);
 
   const lines: string[] = [...why];
   if (notes.length) lines.push(...notes.map((n) => `Lock safety: ${n}`));
   if (inp.plan.unresolved.length) lines.push(...inp.plan.unresolved.map((u) => `Unresolved (kept verbatim, Gate 1 will judge it): ${u}`));
   if (optimizedQueries.length) lines.push(...optimizedQueries.map((q) => `Query ${q.queryId}: ${q.note}`));
-  for (const [name, reason] of state.dropped) lines.push(`Dropped ${name}: ${reason}`);
+  for (const d of droppedIndexes) lines.push(`Dropped ${d.name}: ${d.reason}`);
   if (inp.plan.irreversible.length) lines.push(`Irreversible by design (not restorable by rollback): ${inp.plan.irreversible.join("; ")}.`);
 
   return {
@@ -243,7 +278,7 @@ export function buildProposal(
     rollbackSql: patch.rollbackSql,
     optimizedQueries,
     indexes: [...state.indexes],
-    droppedIndexes: [...state.dropped].map(([name, reason]) => ({ name, reason })),
+    droppedIndexes,
     rationale: lines.join("\n"),
     notes,
     allowedExtraColumns: legacyColumns(inp.plan),
