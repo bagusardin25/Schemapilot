@@ -31,6 +31,17 @@ export function clientIp(req: Request): string {
     const v = req.headers.get(config.http.clientIpHeader)?.trim();
     if (v) return v.slice(0, 64);
   }
+  // On Vercel, x-vercel-forwarded-for / x-real-ip are set by Vercel's edge and cannot be
+  // spoofed by clients, whereas a generic x-forwarded-for can carry client-supplied hops.
+  if (process.env.VERCEL) {
+    const vff = req.headers.get("x-vercel-forwarded-for");
+    if (vff) {
+      const first = vff.split(",")[0]?.trim();
+      if (first) return first.slice(0, 64);
+    }
+    const real = req.headers.get("x-real-ip")?.trim();
+    if (real) return real.slice(0, 64);
+  }
   const xff = req.headers.get("x-forwarded-for");
   if (xff) {
     const hops = xff
@@ -73,6 +84,10 @@ export async function readBodyText(req: Request, limit: number): Promise<string>
 
 /** Parses a JSON body under a size cap; returns a ready error Response on failure. */
 export async function readJson(req: Request, limit: number): Promise<{ ok: true; value: unknown } | { ok: false; response: Response }> {
+  const ct = req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (ct && ct !== "application/json" && !ct.endsWith("+json")) {
+    return { ok: false, response: apiError(415, "unsupported_media_type", "Expected Content-Type: application/json.") };
+  }
   let text: string;
   try {
     text = await readBodyText(req, limit);

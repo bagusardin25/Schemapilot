@@ -53,6 +53,8 @@ interface SqliteDb {
   prepare(sql: string): { run(...args: unknown[]): unknown; get(...args: unknown[]): unknown; all(...args: unknown[]): unknown[] };
 }
 
+const MAX_SQLITE_REPORTS = 2000;
+
 class SqliteStore implements ReportStore {
   readonly kind = "sqlite" as const;
   readonly durable = !process.env.VERCEL;
@@ -74,6 +76,10 @@ class SqliteStore implements ReportStore {
     this.db
       .prepare(`INSERT OR REPLACE INTO reports (id, created_at, preset_id, status, title, json) VALUES (?, ?, ?, ?, ?, ?)`)
       .run(report.id, report.createdAt, report.presetId, report.status ?? "verified", report.title, JSON.stringify(report));
+    // Keep disk usage bounded on long-lived servers by pruning the oldest reports beyond the cap.
+    this.db
+      .prepare(`DELETE FROM reports WHERE id IN (SELECT id FROM reports ORDER BY created_at DESC LIMIT -1 OFFSET ?)`)
+      .run(MAX_SQLITE_REPORTS);
   }
   get(id: string) {
     const row = this.db.prepare(`SELECT json FROM reports WHERE id = ?`).get(id) as { json: string } | undefined;

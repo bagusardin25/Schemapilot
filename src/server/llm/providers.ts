@@ -82,6 +82,8 @@ export interface LlmContext {
    */
   down: Map<string, string>;
   signal?: AbortSignal;
+  /** Called if a visitor's BYOK key is rejected with an auth error (401/403). */
+  onByokAuthFailed?: () => void;
 }
 
 export interface StructuredResult<T> {
@@ -188,8 +190,8 @@ export function configuredProviders(): ProviderName[] {
  * Model access for one audit. A BYOK request uses only its own provider, so a bogus key can
  * never draw on the server's quota (BYOK requests get a looser rate limit).
  */
-export function createLlmContext(opts: { byokKey?: string | null; byokProvider?: string | null; signal?: AbortSignal } = {}): LlmContext {
-  const base = { routing: parseRouting(config.llm.routing), down: new Map<string, string>(), signal: opts.signal };
+export function createLlmContext(opts: { byokKey?: string | null; byokProvider?: string | null; signal?: AbortSignal; onByokAuthFailed?: () => void } = {}): LlmContext {
+  const base = { routing: parseRouting(config.llm.routing), down: new Map<string, string>(), signal: opts.signal, onByokAuthFailed: opts.onByokAuthFailed };
   const off: LlmContext = { ...base, enabled: false, byok: null, providers: [] };
   if (config.llm.mode === "off") return off;
   const byokKey = opts.byokKey?.trim();
@@ -399,6 +401,7 @@ export async function generateStructured<S extends z.ZodType, T = z.infer<S>>(ct
         ctx.down.set(target, why);
         // Only the server's own keys are remembered: a visitor's key says nothing about them.
         if (!ctx.byok) cooldowns.set(target, { until: Date.now() + outage.cooldownMs, why });
+        else if (outage.cooldownMs === COOLDOWN_MS.auth) ctx.onByokAuthFailed?.();
       }
       continue;
     }

@@ -73,10 +73,10 @@ export async function executeAudit(
   req: AuditRequest,
   byokKey: string | null,
   /** `llm` is the injection seam for tests (mock models); production builds the context from config + BYOK. */
-  opts: { llm?: LlmContext; byokProvider?: string | null } = {}
+  opts: { llm?: LlmContext; byokProvider?: string | null; onByokAuthFailed?: () => void } = {}
 ): Promise<void> {
   const signal = run.abort.signal;
-  const llm = opts.llm ? { ...opts.llm, signal } : createLlmContext({ byokKey, byokProvider: opts.byokProvider, signal });
+  const llm = opts.llm ? { ...opts.llm, signal } : createLlmContext({ byokKey, byokProvider: opts.byokProvider, signal, onByokAuthFailed: opts.onByokAuthFailed });
   const startedAt = performance.now();
   const timer = setTimeout(() => run.abort.abort(new AuditCancelled(`the audit exceeded ${Math.round(config.auditTimeoutMs / 1000)} s`)), config.auditTimeoutMs);
   const checkpoint = () => {

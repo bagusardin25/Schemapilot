@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { AuditRequestSchema } from "@/lib/types";
 import { config } from "@/server/config";
 import { apiError, clientIp, rateLimitHeaders, readJson } from "@/server/http";
@@ -48,6 +48,36 @@ async function precheckSql(req: AuditRequest): Promise<Response | null> {
 }
 
 const newId = () => randomBytes(9).toString("base64url");
+
+/**
+ * Short-lived hashes (never raw keys) of BYOK keys whose provider rejected them with 401/403.
+ * Stops a bogus key from unlocking the higher BYOK sandbox ceiling on repeat requests.
+ */
+const REJECTED_BYOK_TTL_MS = 15 * 60_000;
+const gByok = globalThis as unknown as { __schemapilotRejectedByok?: Map<string, number> };
+const rejectedByok = (gByok.__schemapilotRejectedByok ??= new Map<string, number>());
+
+function hashKey(key: string): string {
+  return createHash("sha256").update(key).digest("hex");
+}
+
+function isRejectedByok(key: string): boolean {
+  const h = hashKey(key);
+  const until = rejectedByok.get(h);
+  if (!until) return false;
+  if (until <= Date.now()) {
+    rejectedByok.delete(h);
+    return false;
+  }
+  return true;
+}
+
+function markRejectedByok(key: string): void {
+  const now = Date.now();
+  for (const [k, until] of rejectedByok) if (until <= now) rejectedByok.delete(k);
+  while (rejectedByok.size >= 1000) rejectedByok.delete(rejectedByok.keys().next().value!);
+  rejectedByok.set(hashKey(key), now + REJECTED_BYOK_TTL_MS);
+}
 
 /** The stream form is asked for with `Accept: text/event-stream` or `?stream=1`. */
 function wantsStream(req: Request): boolean {
@@ -106,11 +136,28 @@ export async function POST(req: Request) {
       "The x-byok-key header does not look like a Google Gemini (AIza… or AQ.…), OpenAI (sk-…) or DeepSeek (sk-…) API key for the provider named in x-byok-provider."
     );
   }
-
-  const sqlProblem = await precheckSql(request);
-  if (sqlProblem) return sqlProblem;
+  if (byokKey && isRejectedByok(byokKey)) {
+    return apiError(
+      401,
+      "invalid_byok_key",
+      "That API key was rejected by its provider. Check the key or clear it to use the guest sandbox."
+    );
+  }
 
   const ip = clientIp(req);
+  // Guard WASM SQL parsing against floods before running precheckSql.
+  const parseLim = limiter("audits-parse");
+  const parseDecision = parseLim.take(ip, Math.max(120, config.byokRateLimitPerHour * 2));
+  if (!parseDecision.ok) {
+    return apiError(
+      429,
+      "rate_limited",
+      "Too many audit requests from this IP. Try again in a few minutes.",
+      { retryAfterSec: parseDecision.retryAfterSec },
+      { "Retry-After": String(parseDecision.retryAfterSec), ...rateLimitHeaders(parseDecision) }
+    );
+  }
+
   const lim = limiter("audits");
   const bucket = byokKey ? `byok:${ip}` : `guest:${ip}`;
   const max = byokKey ? config.byokRateLimitPerHour : config.rateLimitPerHour;
@@ -127,6 +174,13 @@ export async function POST(req: Request) {
       { retryAfterSec: decision.retryAfterSec, limit: max, byokAvailable: !byokKey },
       { "Retry-After": String(decision.retryAfterSec), ...rateLimitHeaders(decision) }
     );
+  }
+
+  const sqlProblem = await precheckSql(request);
+  if (sqlProblem) {
+    // Refund the audit slot so a SQL typo does not spend the caller's hourly audit quota.
+    lim.refund(bucket);
+    return sqlProblem;
   }
 
   const { runs, queue } = registry();
@@ -147,7 +201,8 @@ export async function POST(req: Request) {
   const preset = matchPreset(request);
   const run = new AuditRun(id, auditTitle(request), preset?.id);
   runs.set(id, run);
-  queue.enqueue(run, () => executeAudit(run, request, byokKey, { byokProvider }));
+  const onByokAuthFailed = byokKey ? () => markRejectedByok(byokKey) : undefined;
+  queue.enqueue(run, () => executeAudit(run, request, byokKey, { byokProvider, onByokAuthFailed }));
 
   const hasServerKey = configuredProviders().length > 0;
   const llmSource = config.llm.mode === "off" ? "deterministic" : byokProvider ? "byok" : hasServerKey ? "server" : "deterministic";

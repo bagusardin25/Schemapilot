@@ -10,6 +10,8 @@ export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ id: string }> };
 
+const ID = /^[A-Za-z0-9_-]{6,64}$/;
+
 /** Sequence number given to the synthetic terminal event of a run that already left memory. */
 const STORED_SEQ = 1_000_000_000;
 
@@ -26,6 +28,7 @@ const STORED_SEQ = 1_000_000_000;
  */
 export async function GET(req: Request, ctx: Ctx) {
   const { id } = await ctx.params;
+  if (!ID.test(id)) return apiError(404, "not_found", "No live audit with this id.");
   const resumeFrom = req.headers.get("last-event-id") ?? new URL(req.url).searchParams.get("after");
   const afterSeq = Math.max(0, Number.parseInt(resumeFrom ?? "0", 10) || 0);
 

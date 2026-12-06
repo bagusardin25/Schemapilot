@@ -118,7 +118,11 @@ export class Sandbox {
     if (!existsSync(workerPath)) {
       throw new Error(`PGlite worker script not found at ${workerPath} (set SP_WORKER_PATH).`);
     }
-    this.worker = new Worker(workerPath);
+    this.worker = new Worker(workerPath, {
+      // Bounds the worker's JS heap so a pathological result set cannot OOM the parent process
+      // (WASM linear memory for PGlite is allocated outside V8's old generation).
+      resourceLimits: { maxOldGenerationSizeMb: 512, maxYoungGenerationSizeMb: 128 },
+    });
     sandboxStats.live++;
     sandboxStats.created++;
     this.worker.on("message", (m: { id: number; ok: boolean; result?: unknown; error?: PgErrorInfo }) => {

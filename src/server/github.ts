@@ -68,7 +68,7 @@ export function parsePrUrl(input: string): { owner: string; repo: string; number
   const m = PR_URL.exec(input.trim());
   if (!m) return null;
   const repo = m[2].replace(/\.git$/i, "");
-  if (repo === "." || repo === "..") return null;
+  if (!repo || repo === "." || repo === "..") return null;
   return { owner: m[1], repo, number: Number(m[3]) };
 }
 
@@ -86,6 +86,7 @@ export function samplePrPreset(url: string) {
 const API = "https://api.github.com";
 const RAW = "https://raw.githubusercontent.com";
 const REQUEST_TIMEOUT_MS = 10_000;
+const MAX_API_JSON_BYTES = 10 * 1024 * 1024;
 
 function apiHeaders(): Record<string, string> {
   const h: Record<string, string> = {
@@ -97,6 +98,31 @@ function apiHeaders(): Record<string, string> {
   return h;
 }
 
+async function readBoundedText(res: Response, maxBytes: number): Promise<{ text: string; truncated: boolean }> {
+  const declared = Number(res.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await res.body?.cancel().catch(() => undefined);
+    return { text: "", truncated: true };
+  }
+  if (!res.body) return { text: "", truncated: false };
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  let truncated = false;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      truncated = true;
+      await reader.cancel().catch(() => undefined);
+      break;
+    }
+    chunks.push(value);
+  }
+  return { text: new TextDecoder().decode(Buffer.concat(chunks)), truncated };
+}
+
 async function ghJson<T>(path: string): Promise<T> {
   let res: Response;
   try {
@@ -105,7 +131,15 @@ async function ghJson<T>(path: string): Promise<T> {
     const timeout = (e as Error)?.name === "TimeoutError";
     throw new GitHubImportError(502, "github_unreachable", timeout ? "GitHub did not answer within 10 s. Try again, or paste the SQL directly." : "Could not reach GitHub. Try again, or paste the SQL directly.");
   }
-  if (res.ok) return (await res.json()) as T;
+  if (res.ok) {
+    const { text, truncated } = await readBoundedText(res, MAX_API_JSON_BYTES);
+    if (truncated) throw new GitHubImportError(502, "github_error", "GitHub returned a response larger than the 10 MB safety limit.");
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      throw new GitHubImportError(502, "github_error", "GitHub returned malformed JSON.");
+    }
+  }
 
   const remaining = res.headers.get("x-ratelimit-remaining");
   if ((res.status === 403 || res.status === 429) && (remaining === "0" || res.headers.has("retry-after"))) {
@@ -173,20 +207,37 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 // ---------------------------------------------------------------------------------------------
 // Classification
 
-const DOWN_MIGRATION = /(?:^|\/)(?:down\.sql|[^/]*[._-]down\.sql|[^/]*rollback[^/]*\.sql)$/i;
+const DOWN_MIGRATION =
+  /(?:^|\/)(?:down\.sql|[^/]*[._-]down\.sql|[^/]*rollback[^/]*\.sql|U\d+(?:[._-]\d+)*__[^/]*\.sql)$|(?:^|\/)revert\/[^/]+\.sql$/i;
+const SEED_FILE = /(?:^|\/)seeds?\/[^/]+\.sql$|(?:^|\/)[^/]*[._-]?seeds?\.sql$/i;
 const SCHEMA_SNAPSHOT = /(?:^|\/)(?:schema|structure|db[_-]schema|schema[_-]dump|dump)\.sql$/i;
 const WORKLOAD = /(?:^|\/)(?:queries|workloads?|benchmarks?)\/[^/]+\.sql$|(?:^|\/)[^/]*(?:workload|hot[_-]?queries|queries)[^/]*\.sql$/i;
+/** Inline down-section dividers used by Goose (`-- +goose Down`) and dbmate (`-- migrate:down`). */
+const INLINE_DOWN_MARKER = /^[ \t]*--[ \t]*(?:\+goose[ \t]+Down|migrate:down)\b.*$/im;
 
-function roleOf(path: string): PrFileRole {
+export function roleOf(path: string): PrFileRole {
   if (!/\.sql$/i.test(path)) return "ignored";
   if (DOWN_MIGRATION.test(path)) return "ignored";
+  if (SEED_FILE.test(path)) return "ignored";
   if (WORKLOAD.test(path)) return "workload";
   if (SCHEMA_SNAPSHOT.test(path)) return "schema";
   return "migration";
 }
 
+/** Strips Goose / dbmate inline down-migration sections so only the forward SQL is audited. */
+export function stripDownSection(sql: string): string {
+  const m = INLINE_DOWN_MARKER.exec(sql);
+  return m ? sql.slice(0, m.index).trimEnd() : sql;
+}
+
+/** Natural path order so V2__ sorts before V10__ and 002_ before 010_. */
+export function comparePaths(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+}
+
 function ignoredNote(path: string): string | undefined {
   if (/\.sql$/i.test(path) && DOWN_MIGRATION.test(path)) return "down/rollback migration — not part of the forward change";
+  if (/\.sql$/i.test(path) && SEED_FILE.test(path)) return "seed data file — skipped (SchemaPilot seeds realistic synthetic data)";
   if (/\.prisma$/i.test(path)) return "Prisma schema is not SQL — the migration.sql files Prisma generates are imported instead";
   if (/(?:^|\/)drizzle\/meta\//i.test(path) || /drizzle.*\.json$/i.test(path)) return "Drizzle metadata — the generated .sql files are imported instead";
   if (/schema\.(?:ts|js)$/i.test(path)) return "ORM schema source is not SQL — import its generated migration .sql instead";
@@ -301,8 +352,8 @@ async function fetchFromGitHub(ref: { owner: string; repo: string; number: numbe
   const prPaths = new Set(ghFiles.flatMap((f) => [f.filename, f.previous_filename].filter((x): x is string => !!x)));
   const limit = config.maxInputBytes;
 
-  /** Downloads files for one role and concatenates them under the 50 KB input cap. */
-  const collect = async (entries: { file: PrDiffFile; repo: string; sha: string; path: string }[], label: string) => {
+  /** Downloads files for one role and concatenates them under the 50 KB input cap (headers included). */
+  const collect = async (entries: { file: PrDiffFile; repo: string; sha: string; path: string }[], label: string, stripDown = false) => {
     const texts = await mapLimit(entries, 6, async (e) => ({ e, got: await rawFile(e.repo, e.sha, e.path, limit) }));
     const kept: { path: string; text: string }[] = [];
     let total = 0;
@@ -312,28 +363,30 @@ async function fetchFromGitHub(ref: { owner: string; repo: string; number: numbe
         e.file.note = "could not be downloaded";
         continue;
       }
-      const bytes = Buffer.byteLength(got.text, "utf8");
-      e.file.bytes = bytes;
-      if (got.truncated || total + bytes > limit) {
+      const text = stripDown ? stripDownSection(got.text) : got.text;
+      const piece = `-- ▸ ${e.path}\n${text.trim()}\n`;
+      const pieceBytes = Buffer.byteLength(piece, "utf8") + (kept.length ? 1 : 0);
+      e.file.bytes = Buffer.byteLength(text, "utf8");
+      if (got.truncated || total + pieceBytes > limit) {
         e.file.role = "ignored";
         e.file.note = `skipped — ${label} would exceed the ${Math.round(limit / 1000)} KB input limit`;
         warnings.push(`${e.path} was skipped: the ${label} would exceed ${Math.round(limit / 1000)} KB.`);
         continue;
       }
-      total += bytes;
-      kept.push({ path: e.path, text: got.text });
+      total += pieceBytes;
+      kept.push({ path: e.path, text });
     }
     return kept;
   };
 
-  // Migration: head revision of the added/changed SQL files, in path order (timestamps sort).
-  const migrationFiles = files.filter((f) => f.role === "migration").sort((a, b) => a.path.localeCompare(b.path));
+  // Migration: head revision of the added/changed SQL files, in natural path order (V2 before V10).
+  const migrationFiles = files.filter((f) => f.role === "migration").sort((a, b) => comparePaths(a.path, b.path));
   for (const f of migrationFiles) if (f.status === "modified") f.note = "an existing migration is edited by this PR";
-  const migration = await collect(migrationFiles.map((file) => ({ file, repo: headRepo, sha: headSha, path: file.path })), "migration");
+  const migration = await collect(migrationFiles.map((file) => ({ file, repo: headRepo, sha: headSha, path: file.path })), "migration", true);
   if (!migration.length) warnings.push("No SQL migration files found in this PR. SchemaPilot imports .sql migrations (Prisma/Drizzle generate them); paste the DDL if your tool uses another format.");
 
   // Workload: head revision.
-  const workloadFiles = files.filter((f) => f.role === "workload");
+  const workloadFiles = files.filter((f) => f.role === "workload").sort((a, b) => comparePaths(a.path, b.path));
   const workload = await collect(workloadFiles.map((file) => ({ file, repo: headRepo, sha: headSha, path: file.path })), "workload");
   if (!workload.length) warnings.push("The PR contains no workload queries — keep or paste the hot queries this migration should serve.");
 
@@ -346,7 +399,8 @@ async function fetchFromGitHub(ref: { owner: string; repo: string; number: numbe
     const original = ghFiles.find((x) => x.filename === f.path);
     const basePath = original?.previous_filename ?? f.path;
     const before = f.status === "added" ? null : await rawFile(baseRepo, baseSha, basePath, limit);
-    if (before && !before.truncated) {
+    const headerBytes = Buffer.byteLength(`-- ▸ ${basePath} @ base\n\n`, "utf8");
+    if (before && !before.truncated && Buffer.byteLength(before.text, "utf8") + headerBytes <= limit) {
       schemaSql = concatFiles([{ path: `${basePath} @ base`, text: before.text }]);
       schemaSource = "pr_file";
       f.bytes = Buffer.byteLength(before.text, "utf8");
@@ -357,7 +411,7 @@ async function fetchFromGitHub(ref: { owner: string; repo: string; number: numbe
     for (const extra of snapshotInPr.slice(1)) extra.note = "additional schema snapshot — only the first is used";
   }
 
-  if (!schemaSql && migrationFiles.length) {
+  if (!schemaSql && migration.length) {
     const roots = [...new Set(migration.map((m) => migrationRoot(m.path)))];
     const tree = await ghJson<GhTree>(`${base}/git/trees/${baseSha}?recursive=1`);
     if (tree.truncated) warnings.push("The repository tree is too large to list completely; the schema may be incomplete.");
@@ -370,7 +424,8 @@ async function fetchFromGitHub(ref: { owner: string; repo: string; number: numbe
       .sort((a, b) => a.path.split("/").length - b.path.split("/").length)[0];
     if (snapshot) {
       const got = await rawFile(baseRepo, baseSha, snapshot.path, limit);
-      if (got && !got.truncated && got.text.trim()) {
+      const headerBytes = Buffer.byteLength(`-- ▸ ${snapshot.path} @ base\n\n`, "utf8");
+      if (got && !got.truncated && got.text.trim() && Buffer.byteLength(got.text, "utf8") + headerBytes <= limit) {
         schemaSql = concatFiles([{ path: `${snapshot.path} @ base`, text: got.text }]);
         schemaSource = "repo_snapshot";
       }
@@ -379,22 +434,23 @@ async function fetchFromGitHub(ref: { owner: string; repo: string; number: numbe
     // 2) Replay the earlier up-migrations of the same folder.
     if (!schemaSql) {
       const history = blobs
-        .filter((b) => /\.sql$/i.test(b.path) && !prPaths.has(b.path) && !DOWN_MIGRATION.test(b.path) && !WORKLOAD.test(b.path) && !/(?:^|\/)[^/]*seed[^/]*\.sql$/i.test(b.path))
+        .filter((b) => /\.sql$/i.test(b.path) && !prPaths.has(b.path) && !DOWN_MIGRATION.test(b.path) && !WORKLOAD.test(b.path) && !SEED_FILE.test(b.path))
         .filter((b) => roots.some((r) => (r ? b.path.startsWith(`${r}/`) : !b.path.includes("/"))))
-        .sort((a, b) => a.path.localeCompare(b.path));
+        .sort((a, b) => comparePaths(a.path, b.path));
       let budget = limit;
       const picked: typeof history = [];
       for (const b of history) {
-        if (picked.length >= MAX_HISTORY_FILES || (b.size ?? 0) > budget) {
+        const overhead = Buffer.byteLength(`-- ▸ ${b.path}\n\n`, "utf8") + (picked.length ? 1 : 0);
+        if (picked.length >= MAX_HISTORY_FILES || (b.size ?? 0) + overhead > budget) {
           warnings.push(`The migration history has ${history.length} files; only the first ${picked.length} fit the ${Math.round(limit / 1000)} KB / ${MAX_HISTORY_FILES}-file budget, so the reconstructed schema is incomplete.`);
           break;
         }
-        budget -= b.size ?? 0;
+        budget -= (b.size ?? 0) + overhead;
         picked.push(b);
       }
       if (picked.length) {
         const texts = await mapLimit(picked, 8, async (b) => ({ path: b.path, got: await rawFile(baseRepo, baseSha, b.path, limit) }));
-        const ok = texts.filter((t) => t.got && !t.got.truncated).map((t) => ({ path: t.path, text: t.got!.text }));
+        const ok = texts.filter((t) => t.got && !t.got.truncated).map((t) => ({ path: t.path, text: stripDownSection(t.got!.text) }));
         if (ok.length) {
           schemaSql = concatFiles(ok);
           schemaSource = "migration_history";
