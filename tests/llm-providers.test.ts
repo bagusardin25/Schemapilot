@@ -266,7 +266,7 @@ test("a Claude call is sent the way the current models accept it", async () => {
       id: "msg_1",
       type: "message",
       role: "assistant",
-      model: "claude-opus-5-6",
+      model: "claude-haiku-5-5",
       content: [{ type: "text", text: JSON.stringify({ answer: "ok" }) }],
       stop_reason: "end_turn",
       stop_sequence: null,
@@ -279,14 +279,14 @@ test("a Claude call is sent the way the current models accept it", async () => {
     const provider = providerModels("anthropic", key);
     const res = await generateStructured({ enabled: true, byok: "anthropic", providers: [provider], routing: parseRouting(""), down: new Map() }, { ...request, tier: "reasoning", role: "optimizer" });
     assert.deepEqual(res.output, { answer: "ok" });
-    assert.equal(res.model, "claude-opus-5-6");
+    assert.equal(res.model, "claude-haiku-5-5");
     const [call] = sent;
     assert.equal(call.url, "https://api.anthropic.com/v1/messages");
     assert.equal(call.headers.get("x-api-key"), key);
     assert.equal(call.body.output_config.effort, "low");
     assert.equal(call.body.output_config.format.type, "json_schema");
     assert.ok(call.body.max_tokens >= 16_000);
-    // Each of these is an HTTP 400 on Claude Opus 5.6.
+    // Current Claude models answer these with an HTTP 400, so none may be sent.
     for (const field of ["temperature", "top_p", "top_k", "tool_choice"]) assert.equal(field in call.body, false, field);
     assert.notEqual(call.body.thinking?.type, "disabled");
   } finally {

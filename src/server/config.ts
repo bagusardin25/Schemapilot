@@ -108,7 +108,7 @@ export const config = {
       },
       anthropic: {
         fast: process.env.SP_MODEL_FAST_ANTHROPIC ?? "claude-haiku-5-5",
-        reasoning: process.env.SP_MODEL_REASONING_ANTHROPIC ?? "claude-opus-5-6",
+        reasoning: process.env.SP_MODEL_REASONING_ANTHROPIC ?? "claude-haiku-5-5",
       },
       deepseek: {
         fast: process.env.SP_MODEL_FAST_DEEPSEEK ?? "deepseek-v4-flash",
