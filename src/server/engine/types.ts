@@ -33,6 +33,8 @@ export interface ProposedIndex {
   sql: string;
   rollback: string;
   origin: "user" | "advisor" | "agent";
+  /** A UNIQUE index decides which rows the table accepts: it is never traded for write cost. */
+  unique?: boolean;
   reason: string;
   /** Advisor candidate key (absent for user indexes). */
   candidateKey?: string;

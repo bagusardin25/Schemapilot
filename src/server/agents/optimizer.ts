@@ -191,6 +191,11 @@ async function applyDecision(
   const gateRejected = turn.history.length > 0;
   for (const i of base.indexes) {
     if (keep.has(i.name) || i.origin !== "user") continue;
+    if (i.unique) {
+      kept.push(i);
+      notes.push(`kept ${i.name}: a UNIQUE index decides which rows the table accepts, so it is not a cost to optimize away`);
+      continue;
+    }
     const reason = reasons.get(i.name);
     const replaced = added.some((a) => a.table === i.table);
     if (!reason || (!gateRejected && !replaced)) {
@@ -264,7 +269,7 @@ function decisionSpec(inp: OptimizerInputs, env: OptimizerEnv, turn: OptimizerTu
       "A deterministic assembler already makes the migration itself lock-safe (expand/backfill/contract, CONCURRENTLY, NOT VALID + VALIDATE, lock_timeout, rollback); you decide the indexes and query rewrites. " +
       `Three deterministic gates then verify the patch on realistic data: Gate 1 lock safety + rollback, Gate 2 SHA-256 result-set equivalence of every READ, Gate 3 target read ≥ ${g.minReadSpeedup}x faster or ≥ ${g.minBufferReductionPct}% fewer buffers, ` +
       `no other read more than ${g.readRegressionPct}% slower, and per-row write cost at most +${g.writeBudgetPct}%. ` +
-      "Preserve the migration's intent: drop one of its indexes only with a concrete reason. Prefer measured candidates over unmeasured custom indexes. " +
+      "Preserve the migration's intent: drop one of its indexes only with a concrete reason, and never a UNIQUE one: it enforces a rule, whatever it costs. Prefer measured candidates over unmeasured custom indexes. " +
       "Rewrites must return exactly the same rows with the same output columns (names and order); rewriting correlated subqueries into joins or CTEs and removing functions around indexed columns is welcome. " +
       "Cite only numbers that appear in the prompt. When the draft is already right, keep it and explain why.",
     prompt: [

@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { MockLanguageModelV4 } from "ai/test";
+import { proposeWithAgent } from "../src/server/agents/optimizer";
+import { parseRouting, type LlmContext } from "../src/server/llm/providers";
 import type { WorkloadQuery } from "../src/server/sql/workload";
 import type { IndexCandidate } from "../src/server/engine/advisor";
 import type { ReadMeasurement } from "../src/server/engine/explain";
-import type { CatalogSnapshot } from "../src/server/engine/introspect";
-import { emptyState, fromCandidate, nextProposal, buildProposal, type OptimizerInputs, type OptimizerState } from "../src/server/engine/optimizer";
+import type { CatalogSnapshot, IndexInfo, SchemaChange } from "../src/server/engine/introspect";
+import { emptyState, fromCandidate, initialProposal, nextProposal, buildProposal, type OptimizerInputs, type OptimizerState } from "../src/server/engine/optimizer";
 import { assemblePatch, emptyPlan } from "../src/server/engine/rewrite";
 import type { GateDiagnostics, PatchProposal, VerificationResult } from "../src/server/engine/types";
+import { compareIntent } from "../src/server/engine/verify";
 
 /** The deterministic self-correction loop and the patch layout, with measurements supplied by hand. */
 
@@ -180,4 +184,94 @@ test("the rollback drops a unique constraint before the index that backs it", ()
   const order = ["DROP INDEX CONCURRENTLY IF EXISTS a;", "DROP CONSTRAINT IF EXISTS users_email_key;", "DROP INDEX CONCURRENTLY IF EXISTS users_email_key;"].map((s) => rollbackSql.indexOf(s));
   assert.ok(order.every((i) => i >= 0), rollbackSql);
   assert.deepEqual([...order].sort((a, b) => a - b), order, rollbackSql);
+});
+
+/** A migration whose index `name` is UNIQUE (or not), next to an over-budget write cost. */
+function overBudget(unique: boolean) {
+  const name = "orders_ref_key";
+  const inp = inputs([], {});
+  inp.hotTables = new Set(["posts"]);
+  inp.plan.userIndexes.push({
+    name,
+    table: "posts",
+    unique,
+    sql: `CREATE ${unique ? "UNIQUE " : ""}INDEX CONCURRENTLY IF NOT EXISTS ${name} ON posts (ref)`,
+    rollback: `DROP INDEX CONCURRENTLY IF EXISTS ${name}`,
+    columns: ["ref"],
+    plainKeys: ["ref"],
+    original: `CREATE ${unique ? "UNIQUE " : ""}INDEX ${name} ON posts (ref)`,
+  });
+  const first = initialProposal(inp);
+  const verdict = rejection(first.proposal, { writeOk: false, writeOverheadPct: 90, unusedIndexes: [name] });
+  return { name, inp, first, verdict };
+}
+
+test("a UNIQUE index of the migration is never dropped for its write cost", () => {
+  const plain = overBudget(false);
+  const pruned = nextProposal(plain.inp, plain.first.state, plain.verdict);
+  assert.ok("proposal" in pruned, JSON.stringify(pruned));
+  assert.deepEqual(pruned.proposal.droppedIndexes.map((d) => d.name), [plain.name]);
+
+  const unique = overBudget(true);
+  const stopped = nextProposal(unique.inp, unique.first.state, unique.verdict);
+  assert.ok("stop" in stopped, JSON.stringify(stopped));
+  assert.match(stopped.stop, /orders_ref_key is UNIQUE, so it stays: it decides which rows the table accepts/);
+});
+
+test("a UNIQUE index stays while the plain indexes around it are pruned", () => {
+  const { name, inp, first } = overBudget(true);
+  inp.plan.userIndexes.push({ ...inp.plan.userIndexes[0], name: "posts_title_idx", unique: false, sql: "CREATE INDEX CONCURRENTLY IF NOT EXISTS posts_title_idx ON posts (title)", rollback: "DROP INDEX CONCURRENTLY IF EXISTS posts_title_idx", columns: ["title"], plainKeys: ["title"] });
+  const start = initialProposal(inp);
+  assert.equal(start.proposal.indexes.length, first.proposal.indexes.length + 1);
+  const next = nextProposal(inp, start.state, rejection(start.proposal, { writeOk: false, writeOverheadPct: 90, unusedIndexes: [name, "posts_title_idx"] }));
+  assert.ok("proposal" in next, JSON.stringify(next));
+  assert.deepEqual(next.proposal.indexes.map((i) => i.name), [name]);
+  assert.deepEqual(next.proposal.droppedIndexes.map((d) => d.name), ["posts_title_idx"]);
+});
+
+test("the optimizer agent cannot drop a UNIQUE index, whatever reason it gives", async () => {
+  const { name, inp, first, verdict } = overBudget(true);
+  const decision = {
+    strategy: "Drop the costly index",
+    rationale: "No query uses it.",
+    keepIndexes: [],
+    addCandidates: [],
+    customIndexes: [{ table: "posts", columns: ["title"], include: [], where: null, reason: "stands in for it" }],
+    dropReasons: [{ name, reason: "unused by the workload" }],
+    queryRewrites: [],
+  };
+  const model = new MockLanguageModelV4({
+    doGenerate: async () => ({
+      content: [{ type: "text", text: JSON.stringify(decision) }],
+      finishReason: { unified: "stop", raw: undefined },
+      usage: { inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 1, text: 1, reasoning: undefined } },
+      warnings: [],
+    }),
+  });
+  const ref = { provider: "openai" as const, modelId: "mock", model };
+  const ctx: LlmContext = { enabled: true, byok: null, providers: [{ name: "openai", fast: ref, reasoning: ref }], routing: parseRouting(""), down: new Map() };
+  const posts = { qualified: "posts", name: "posts", schema: "public", columns: [{ name: "ref" }, { name: "title" }], constraints: [], indexes: [] };
+  const target = { tables: [posts], enums: {}, functions: [], views: [] } as unknown as CatalogSnapshot;
+  const run = await proposeWithAgent(ctx, inp, { target, takenNames: new Set([name]), migrationSql: "", findings: [] }, { iteration: 2, draft: first, history: [{ ...verdict, result: { ...verdict.result, gates: [] } }] });
+  assert.equal(run.author, "llm");
+  assert.ok("proposal" in run.value, JSON.stringify(run.value));
+  assert.ok(run.value.proposal.indexes.some((i) => i.name === name), JSON.stringify(run.value.proposal.indexes));
+  assert.deepEqual(run.value.proposal.droppedIndexes, []);
+  assert.match(run.notes.join("\n"), /kept orders_ref_key: a UNIQUE index decides which rows the table accepts/);
+});
+
+test("Gate 1 reports a UNIQUE index that is missing from the patch, even when it was dropped on purpose", () => {
+  const added = (unique: boolean, name = "orders_ref_key"): SchemaChange => ({
+    kind: "index_added",
+    table: "orders",
+    index: { name, unique, def: `CREATE ${unique ? "UNIQUE " : ""}INDEX ${name} ON public.orders USING btree (ref)` } as IndexInfo,
+  });
+  const dropped = { droppedIndexes: [{ name: "orders_ref_key", reason: "unused" }], allowedExtraColumns: [] };
+
+  assert.match(compareIntent([added(true)], [], dropped).missing.join("\n"), /UNIQUE index orders_ref_key on orders is missing: the table would accept duplicates/);
+  // A plain index under the same name does not enforce anything.
+  assert.match(compareIntent([added(true)], [added(false)], dropped).missing.join("\n"), /UNIQUE index orders_ref_key on orders is missing/);
+  // The same uniqueness under another name is fine, and so is dropping a plain index.
+  assert.deepEqual(compareIntent([added(true)], [added(true, "other_name")], dropped).missing, []);
+  assert.deepEqual(compareIntent([added(false)], [], dropped), { missing: [], unexpected: [], replaced: ["orders_ref_key"] });
 });

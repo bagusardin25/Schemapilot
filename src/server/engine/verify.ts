@@ -138,9 +138,14 @@ export function compareIntent(
       continue;
     }
     if (c.kind === "index_added") {
-      const sameName = actual.find((a) => a.kind === "index_added" && a.index.name === c.index.name);
+      const sameName = actual.find((a) => a.kind === "index_added" && a.index.name === c.index.name && (a.index.unique || !c.index.unique));
       if (sameName) {
         matched.add(changeKey(sameName));
+        continue;
+      }
+      // Leaving out a plain index is a trade-off; leaving out a UNIQUE one changes what the table accepts.
+      if (c.index.unique) {
+        missing.push(`UNIQUE index ${c.index.name} on ${c.table} is missing: the table would accept duplicates the migration forbids`);
         continue;
       }
       if (dropped.has(c.index.name)) {
