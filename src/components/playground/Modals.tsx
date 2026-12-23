@@ -168,11 +168,11 @@ export function GitHubPrModal({
   );
 }
 
-export type ByokProvider = "gemini" | "openai" | "deepseek";
+export type ByokProvider = "gemini" | "openai" | "anthropic" | "deepseek";
 
 // Same shapes the server accepts (src/server/llm/providers.ts › detectByokProvider). OpenAI and
 // DeepSeek keys both start with "sk-", so the chosen provider travels with the key.
-const SK_KEY = /^sk-[0-9A-Za-z_\-]{20,240}$/;
+const SK_KEY = /^sk-(?!ant-)[0-9A-Za-z_\-]{20,240}$/;
 const PROVIDERS: readonly { id: ByokProvider; label: string; placeholder: string; pattern: RegExp; hint: string }[] = [
   {
     id: "gemini",
@@ -183,6 +183,13 @@ const PROVIDERS: readonly { id: ByokProvider; label: string; placeholder: string
     hint: "A Gemini key starts with “AIza” or “AQ.”.",
   },
   { id: "openai", label: "OpenAI", placeholder: "sk-...", pattern: SK_KEY, hint: "An OpenAI key starts with “sk-”." },
+  {
+    id: "anthropic",
+    label: "Anthropic",
+    placeholder: "sk-ant-...",
+    pattern: /^sk-ant-[0-9A-Za-z_\-]{20,240}$/,
+    hint: "An Anthropic key starts with “sk-ant-”.",
+  },
   { id: "deepseek", label: "DeepSeek", placeholder: "sk-...", pattern: SK_KEY, hint: "A DeepSeek key starts with “sk-”." },
 ];
 
@@ -248,7 +255,7 @@ export function ByokModal({
         <form onSubmit={handleSave} className="mt-5 space-y-4">
           <fieldset>
             <legend className={LABEL_CLASS}>Provider</legend>
-            <div className="mt-1.5 grid grid-cols-3 gap-2">
+            <div className="mt-1.5 grid grid-cols-2 gap-2">
               {PROVIDERS.map((p) => (
                 <button
                   key={p.id}

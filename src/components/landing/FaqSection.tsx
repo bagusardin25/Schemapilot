@@ -55,8 +55,8 @@ const QUESTIONS: { q: string; a: React.ReactNode }[] = [
       <>
         {config.rateLimitPerHour} audits per hour per IP address, {config.maxInputBytes / 1000} KB
         per SQL input, {config.maxWorkloadQueries} workload queries and up to{" "}
-        {REPORT.maxIterations} optimizer iterations per audit. With your own Gemini, OpenAI or
-        DeepSeek key the ceiling rises to {config.byokRateLimitPerHour} audits per hour; the key is sent
+        {REPORT.maxIterations} optimizer iterations per audit. With your own Gemini, OpenAI,
+        Anthropic or DeepSeek key the ceiling rises to {config.byokRateLimitPerHour} audits per hour; the key is sent
         with each request and never stored.
       </>
     ),
