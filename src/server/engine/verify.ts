@@ -361,6 +361,14 @@ export async function verifyProposal(ref: VerifyReference, proposal: PatchPropos
         return res;
       };
       const exp = await runAll(expand.stmts, "expand", 0);
+      // The application keeps writing between the phases: a WRITE that works before and after the
+      // migration has to work here too (a sync trigger or an early constraint can break it).
+      const midwayErrors = new Map<string, string>();
+      for (const q of exp.failed ? [] : writesQ) {
+        if (!writeBefore.get(q.id)?.ok || !ref.referenceWrites.get(q.id)?.ok) continue;
+        const c = await writeCompat(sb, q.sql);
+        if (!c.ok) midwayErrors.set(q.id, c.error ?? "failed");
+      }
       const con = exp.failed ? null : await runAll(contract.stmts, "contract", expand.stmts.length);
       const runs: StatementRun[] = [...exp.runs, ...(con?.runs ?? [])];
       checkpoint();
@@ -498,6 +506,8 @@ export async function verifyProposal(ref: VerifyReference, proposal: PatchPropos
           if (r?.ok && !c.ok) d.equivalence.writeErrors.push({ queryId: q.id, error: c.error ?? "failed" });
           else if (r?.ok && c.ok && r.affected !== c.affected) {
             d.equivalence.writeErrors.push({ queryId: q.id, error: `affected ${c.affected} rows, the migration as written affects ${r.affected}` });
+          } else if (midwayErrors.has(q.id)) {
+            d.equivalence.writeErrors.push({ queryId: q.id, error: `fails between the expand and contract phases: ${midwayErrors.get(q.id)}` });
           }
         }
         checkpoint();

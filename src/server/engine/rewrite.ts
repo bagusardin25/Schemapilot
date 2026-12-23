@@ -508,7 +508,9 @@ function setNotNull(col: string, t: TableInfo, ctx: Ctx, newColumn = false) {
   const existing = findColumn(t, col);
   if (existing?.notNull && !newColumn) return;
   const helper = shortName(["sp", t.name, col], "not_null");
-  ctx.plan.metaExpand.push(`${head} ADD CONSTRAINT ${quoteIdent(helper)} CHECK (${quoteIdent(col)} IS NOT NULL) NOT VALID`);
+  // Added after the backfill, not in the expand phase: NOT VALID is still enforced on every
+  // update, so any UPDATE of a row that is not filled yet would fail.
+  ctx.plan.validate.push(`${head} ADD CONSTRAINT ${quoteIdent(helper)} CHECK (${quoteIdent(col)} IS NOT NULL) NOT VALID`);
   ctx.plan.validate.push(`${head} VALIDATE CONSTRAINT ${quoteIdent(helper)}`);
   ctx.plan.notNull.push(`${head} ALTER COLUMN ${quoteIdent(col)} SET NOT NULL`);
   ctx.plan.notNull.push(`${head} DROP CONSTRAINT ${quoteIdent(helper)}`);
