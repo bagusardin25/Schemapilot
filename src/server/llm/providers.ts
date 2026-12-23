@@ -336,8 +336,8 @@ function callSettings(ref: ModelRef): Pick<Parameters<typeof generateText>[0], "
   // OpenAI's current models reason on every call and take no temperature: the SDK drops one
   // with a warning per call, so none is sent.
   if (ref.provider === "openai") return {};
-  // Current Claude models refuse a temperature and always think, and what they think counts
-  // toward the output limit. Low effort keeps the call inside its timeout; the higher limit
+  // Current Claude models refuse a temperature and think by default, and what they think
+  // counts toward the output limit. Low effort keeps the call inside its timeout; the higher limit
   // keeps the thinking from cutting the answer off.
   if (ref.provider === "anthropic") return { maxOutputTokens: 16_000, providerOptions: { anthropic: { effort: "low" } } };
   // DeepSeek V4 thinks by default, and a thinking deepseek-v4-pro took 60 s on the optimizer's

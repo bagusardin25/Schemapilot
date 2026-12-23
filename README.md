@@ -172,7 +172,7 @@ Every setting is optional and read from the environment. [`.env.example`](.env.e
 | `DEEPSEEK_API_KEY` | – | DeepSeek key (optional: backs the others up) |
 | `SP_LLM_MODE` | `auto` | `off` forces the deterministic engine |
 | `SP_LLM_ROUTING` | `profiler=google,seeder=anthropic,lock_auditor=openai,optimizer=openai,synthesizer=anthropic` | Lead provider per agent; the others back it up |
-| `SP_MODEL_*` | `gemini-4-hydrogen`, `gemini-4-neon`, `gpt-6-luna`, `gpt-6.1-sol`, `claude-haiku-5-5`, `claude-opus-5-6`, `deepseek-v4-flash`, `deepseek-v4-pro` | Fast / reasoning model per provider |
+| `SP_MODEL_*` | `gemini-4-hydrogen`, `gemini-4-neon`, `gpt-6-luna`, `gpt-6.1-sol`, `claude-haiku-5-5` (both), `deepseek-v4-flash`, `deepseek-v4-pro` | Fast / reasoning model per provider |
 | `SP_RATE_LIMIT_PER_HOUR` | `10` | Guest audits per IP per hour |
 | `SP_BYOK_RATE_LIMIT_PER_HOUR` | `60` | Audits per IP per hour with an `x-byok-key` |
 | `SP_MAX_CONCURRENT_AUDITS` | `2` | Concurrent audits (~500 MB each at peak) |
