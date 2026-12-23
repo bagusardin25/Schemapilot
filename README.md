@@ -66,7 +66,7 @@ flowchart LR
 
 Every step streams live to the UI over Server-Sent Events.
 
-**Agents and models.** Three providers share the work: Gemini, OpenAI and DeepSeek. Each agent has a lead (by default Gemini for the Profiler, OpenAI for the LockAuditor and the Optimizer, DeepSeek for the Seeder and the Synthesizer) and the other two back it up. Calls use AI SDK 7.1 `generateText` + `Output.object` with Zod 4 schemas. A provider error (401, 429, 503, timeout), an object that fails the schema, or an answer the agent's own check rejects moves the call to the next provider, and the trace records why. What fails hard is skipped for the rest of that audit: the whole provider for a rejected key or an unreachable host, only that model for a quota, an unknown model or a timeout (the provider's fast model can then stand in for its reasoning model as a last resort). With the server's own keys the outage is remembered for a few minutes, so the next audits skip it too, and `/api/health` lists what is resting. When a gate rejects a patch, the next Optimizer iteration is led by the next provider, so the retry comes from a different model. When every provider fails, or no key is configured, the deterministic engine answers. Any subset of the three keys works.
+**Agents and models.** Three providers share the work: Gemini, OpenAI and Anthropic, with DeepSeek as an optional fourth. Each agent has a lead (by default Gemini for the Profiler, OpenAI for the LockAuditor and the Optimizer, Anthropic for the Seeder and the Synthesizer) and the others back it up. Calls use AI SDK 7.1 `generateText` + `Output.object` with Zod 4 schemas. A provider error (401, 429, 503, timeout), an object that fails the schema, or an answer the agent's own check rejects moves the call to the next provider, and the trace records why. What fails hard is skipped for the rest of that audit: the whole provider for a rejected key, an empty balance or an unreachable host, only that model for a quota, an unknown model or a timeout (the provider's fast model can then stand in for its reasoning model as a last resort). With the server's own keys the outage is remembered for a few minutes, so the next audits skip it too, and `/api/health` lists what is resting. When a gate rejects a patch, the next Optimizer iteration is led by the next provider, so the retry comes from a different model. When every provider fails, or no key is configured, the deterministic engine answers. Any subset of the keys works.
 
 ## Screenshots
 
@@ -123,7 +123,7 @@ Open <http://localhost:3000>. Pick a preset in the **Playground** and press **Ru
 | `npm run build` | Production build |
 | `npm start` | Production server (honours `PORT`) |
 | `npm run typecheck` | `tsc --noEmit` |
-| `npm test` | 48 unit & end-to-end tests (provider routing, optimizer loop, synthesis anti-hallucination guard, PR importer/HTTP hardening, CI CLI, and live PGlite sandbox audits; no API key needed) |
+| `npm test` | 69 unit & end-to-end tests (provider routing, optimizer loop, column type changes under live writes, synthesis anti-hallucination guard, PR importer/HTTP hardening, CI CLI, and live PGlite sandbox audits; no API key needed) |
 | `npm run audit:ci -- ...` | Standalone CI/CLI audit (no running server or external DB required); exits `0` on verified, `1` on partial, `2` on input error |
 | `npx tsx scripts/generate-showcase.mts [--llm] [--budget=N] [presetId]` | Re-records the preset runs into `src/lib/showcase/*.json` |
 
@@ -168,10 +168,11 @@ Every setting is optional and read from the environment. [`.env.example`](.env.e
 | --- | --- | --- |
 | `GOOGLE_GENERATIVE_AI_API_KEY` | – | Gemini key |
 | `OPENAI_API_KEY` | – | OpenAI key |
-| `DEEPSEEK_API_KEY` | – | DeepSeek key |
+| `ANTHROPIC_API_KEY` | – | Anthropic key (`sk-ant-…`) |
+| `DEEPSEEK_API_KEY` | – | DeepSeek key (optional: backs the others up) |
 | `SP_LLM_MODE` | `auto` | `off` forces the deterministic engine |
-| `SP_LLM_ROUTING` | `profiler=google,seeder=deepseek,lock_auditor=openai,optimizer=openai,synthesizer=deepseek` | Lead provider per agent; the others back it up |
-| `SP_MODEL_*` | `gemini-4-hydrogen`, `gemini-4-neon`, `gpt-6-luna`, `gpt-6.1-sol`, `deepseek-v4-flash`, `deepseek-v4-pro` | Fast / reasoning model per provider |
+| `SP_LLM_ROUTING` | `profiler=google,seeder=anthropic,lock_auditor=openai,optimizer=openai,synthesizer=anthropic` | Lead provider per agent; the others back it up |
+| `SP_MODEL_*` | `gemini-4-hydrogen`, `gemini-4-neon`, `gpt-6-luna`, `gpt-6.1-sol`, `claude-haiku-5-5`, `claude-opus-5-6`, `deepseek-v4-flash`, `deepseek-v4-pro` | Fast / reasoning model per provider |
 | `SP_RATE_LIMIT_PER_HOUR` | `10` | Guest audits per IP per hour |
 | `SP_BYOK_RATE_LIMIT_PER_HOUR` | `60` | Audits per IP per hour with an `x-byok-key` |
 | `SP_MAX_CONCURRENT_AUDITS` | `2` | Concurrent audits (~500 MB each at peak) |
@@ -229,7 +230,7 @@ That exact request finishes as `verified` in one iteration. `Q1` goes from 1.76 
 
 Optional body fields are `presetId`, `prUrl` and `writeBudgetPct` (an integer from 10 to 200: this audit's Gate 3 write budget, in place of the server's default). Each SQL field is limited to 50 KB. Invalid SQL is rejected before anything runs, with `400 invalid_sql` and the offending field, line and column.
 
-To use your own LLM key for one audit, send it in the `x-byok-key` header (`AIza…` for Gemini, `sk-…` for OpenAI or DeepSeek). OpenAI and DeepSeek keys share the `sk-` prefix, so name the provider in `x-byok-provider` (`gemini`, `openai` or `deepseek`); without it an `sk-` key is treated as OpenAI.
+To use your own LLM key for one audit, send it in the `x-byok-key` header (`AIza…` for Gemini, `sk-ant-…` for Anthropic, `sk-…` for OpenAI or DeepSeek). OpenAI and DeepSeek keys share the `sk-` prefix, so name the provider in `x-byok-provider` (`gemini`, `openai`, `anthropic` or `deepseek`); without it a plain `sk-` key is treated as OpenAI.
 
 ### Streaming
 
@@ -269,8 +270,8 @@ In both forms, a request refused before the audit starts (validation, rate limit
 
 | Gate | What must hold |
 | --- | --- |
-| **1 · Lock & Rollback** | No blocking lock in the expand, contract or rollback SQL (AST rules). The patch then runs live, expand → contract, with table-rewrite detection. The migration's intent must still be covered, and the rollback is replayed and must restore the seeded schema and data. |
-| **2 · SHA-256 Equivalence** | Every READ returns identical rows (SHA-256 over canonically sorted result sets) for the migration as written and for the patch. WRITE receipts (success + affected rows) and table fingerprints must match too. |
+| **1 · Lock & Rollback** | No blocking lock in the expand, contract or rollback SQL (AST rules). The patch then runs live, expand → contract, with table-rewrite detection. The migration's intent must still be covered (a `UNIQUE` index can never be traded for write cost), and the rollback is replayed and must restore the seeded schema and data, including rows written after a column swap. |
+| **2 · SHA-256 Equivalence** | Every READ returns identical rows (SHA-256 over canonically sorted result sets) for the migration as written and for the patch. WRITE receipts (success + affected rows) and table fingerprints must match too, and every WRITE must also succeed between the expand and contract phases. |
 | **3 · Read/Write Tradeoff** | Median of 3 `EXPLAIN (ANALYZE, BUFFERS)`, taken before and after the patch in the same sandbox: the target READ is ≥ 1.5x faster **or** touches ≥ 30% fewer buffers, and no other READ slows by more than 25%. WRITEs replay as 500-row batches, bracketed before / after / after-rollback in the same sandbox. Their per-row executor cost may rise by at most **+75%**. |
 
 **About the write budget.** The original spec said "+25%" for statement latency. SchemaPilot measures executor-level cost per row, which leaves out parsing, commit, WAL flush and network. At that level the relative cost of an index is far larger: one index that is genuinely needed measures +25–40% on a table that already has several indexes, and +50–60% on a narrow table with only a primary key. Four overlapping indexes measure +90–100%. A 75% budget admits one well-chosen index anywhere and still rejects redundant index sets. Tune the default with `SP_WRITE_BUDGET_PCT`, or set it per audit: the playground offers +25%, +50% and +75%, and the API takes `writeBudgetPct`. The optimizer plans against the same budget Gate 3 enforces, so a tighter one makes it pick lighter indexes, and when a patch still measures over the budget the gate rejects it and the loop tries again.
@@ -292,7 +293,7 @@ src/
 └── server/
     ├── agents/               # Profiler, Seeder, LockAuditor, Optimizer, Synthesizer
     ├── engine/               # Deterministic engine: seeder, lock rules, advisor, rewrites, gates
-    ├── llm/                  # Three-provider routing (Gemini, OpenAI, DeepSeek) with structured output
+    ├── llm/                  # Provider routing (Gemini, OpenAI, Anthropic, DeepSeek) with structured output
     ├── orchestrator/         # Closed loop, run registry/queue, report assembly
     ├── sandbox/              # PGlite worker thread + watchdog client
     ├── sql/                  # libpg-query parsing and workload analysis

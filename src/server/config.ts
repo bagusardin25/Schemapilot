@@ -94,6 +94,7 @@ export const config = {
     mode: llmMode(process.env.SP_LLM_MODE),
     googleApiKey: secret(process.env.GOOGLE_GENERATIVE_AI_API_KEY) ?? secret(process.env.GEMINI_API_KEY),
     openaiApiKey: secret(process.env.OPENAI_API_KEY),
+    anthropicApiKey: secret(process.env.ANTHROPIC_API_KEY),
     deepseekApiKey: secret(process.env.DEEPSEEK_API_KEY),
     /** One fast and one reasoning model per provider. */
     models: {
@@ -105,13 +106,17 @@ export const config = {
         fast: process.env.SP_MODEL_FAST_FALLBACK ?? "gpt-6-luna",
         reasoning: process.env.SP_MODEL_REASONING_FALLBACK ?? "gpt-6.1-sol",
       },
+      anthropic: {
+        fast: process.env.SP_MODEL_FAST_ANTHROPIC ?? "claude-haiku-5-5",
+        reasoning: process.env.SP_MODEL_REASONING_ANTHROPIC ?? "claude-opus-5-6",
+      },
       deepseek: {
         fast: process.env.SP_MODEL_FAST_DEEPSEEK ?? "deepseek-v4-flash",
         reasoning: process.env.SP_MODEL_REASONING_DEEPSEEK ?? "deepseek-v4-pro",
       },
     },
     /**
-     * Which provider answers first for each agent, e.g. "profiler=google,seeder=deepseek".
+     * Which provider answers first for each agent, e.g. "profiler=google,seeder=anthropic".
      * Unlisted agents keep the default in src/server/llm/providers.ts; the other configured
      * providers back the lead up in ring order.
      */

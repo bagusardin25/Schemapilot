@@ -90,6 +90,7 @@ function userIndexes(inp: OptimizerInputs): ProposedIndex[] {
     sql: u.sql,
     rollback: u.rollback,
     origin: "user" as const,
+    unique: u.unique,
     reason: `from the migration: ${u.original}`,
   }));
 }
@@ -282,6 +283,7 @@ export function buildProposal(
     rationale: lines.join("\n"),
     notes,
     allowedExtraColumns: legacyColumns(inp.plan),
+    cutovers: [...inp.plan.cutovers],
     irreversible: [...inp.plan.irreversible],
     unresolved: [...inp.plan.unresolved],
   };
@@ -394,8 +396,10 @@ export function nextProposal(inp: OptimizerInputs, prev: OptimizerState, last: {
   // Gate 3 — price indexes with the measured numbers.
   const bm = d.benchmark;
   const onHot = (i: ProposedIndex) => inp.hotTables.has(i.table);
+  /** Indexes this gate may trade for write cost. */
+  const optional = (i: ProposedIndex) => !i.unique;
   if (bm.evaluated && !bm.writeOk) {
-    const hotNow = state.indexes.filter(onHot);
+    const hotNow = state.indexes.filter((i) => onHot(i) && optional(i));
     const best = ranked()[0];
     const bestMs = best ? targetMs(inp, best.key) : null;
     // One measured composite that meets the read target at least as well as the current set is
@@ -421,7 +425,7 @@ export function nextProposal(inp: OptimizerInputs, prev: OptimizerState, last: {
         `Consolidated ${hotNow.length} indexes (+${bm.writeOverheadPct}% write cost) into ${best.name} (what-if ${t}: ${fmt(bestMs ?? 0)} ms vs ${fmt(bm.afterMs ?? 0)} ms measured${writeNote(inp, best.key)}).`
       );
     }
-    const unused = consolidate ? [] : state.indexes.filter((i) => bm.unusedIndexes.includes(i.name));
+    const unused = consolidate ? [] : state.indexes.filter((i) => optional(i) && bm.unusedIndexes.includes(i.name));
     for (const u of unused) {
       state.indexes = state.indexes.filter((x) => x !== u);
       if (u.origin === "user") state.dropped.set(u.name, `no workload query plan uses it, while the indexes of iteration ${last.proposal.iteration} cost +${bm.writeOverheadPct}% per written row (budget ${budget}%)`);
@@ -429,10 +433,11 @@ export function nextProposal(inp: OptimizerInputs, prev: OptimizerState, last: {
     }
     const lastOnHot = last.proposal.indexes.filter(onHot).length;
     const perIndex = (bm.writeOverheadPct ?? 0) / Math.max(1, lastOnHot);
-    const remaining = state.indexes.filter(onHot);
+    const remaining = state.indexes.filter((i) => onHot(i) && optional(i));
+    const allRemaining = state.indexes.filter(onHot).length;
     if (consolidate) {
       // done
-    } else if (remaining.length > 1 && perIndex * remaining.length > budget && best) {
+    } else if (remaining.length > 1 && perIndex * allRemaining > budget && best) {
       for (const r of remaining) {
         state.indexes = state.indexes.filter((x) => x !== r);
         if (r.origin === "user") state.dropped.set(r.name, `replaced by ${best.name}: one composite index serves the workload inside the ${budget}% write budget`);
@@ -454,7 +459,7 @@ export function nextProposal(inp: OptimizerInputs, prev: OptimizerState, last: {
       }
     }
     if (!changes.length) {
-      const cur = state.indexes.filter(onHot);
+      const cur = state.indexes.filter((i) => onHot(i) && optional(i));
       const width = (i: ProposedIndex) => i.columns.length;
       const lighter = ranked(cur.map((i) => i.candidateKey ?? "")).find(
         (c) => meetsTarget(inp, targetMs(inp, c.key), 1.1) && cur.every((i) => c.columns.length + c.include.length < width(i))
@@ -467,7 +472,9 @@ export function nextProposal(inp: OptimizerInputs, prev: OptimizerState, last: {
         state.indexes.push(fromCandidate(lighter));
         changes.push(`Replaced ${old.name} with the lighter ${lighter.name} (what-if ${t}: ${fmt(targetMs(inp, lighter.key) ?? 0)} ms${writeNote(inp, lighter.key)}).`);
       } else {
-        return { stop: `the lightest index set that meets the read target still costs +${bm.writeOverheadPct}% per written row (budget ${budget}%)` };
+        const pinned = state.indexes.filter((i) => onHot(i) && i.unique).map((i) => i.name);
+        const why = pinned.length ? `. ${pinned.join(", ")} ${pinned.length === 1 ? "is UNIQUE, so it stays: it decides" : "are UNIQUE, so they stay: they decide"} which rows the table accepts. Accept the cost by raising the budget` : "";
+        return { stop: `the lightest index set that meets the read target still costs +${bm.writeOverheadPct}% per written row (budget ${budget}%)${why}` };
       }
     }
   }

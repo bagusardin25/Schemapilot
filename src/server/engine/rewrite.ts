@@ -1,6 +1,7 @@
-import { columnRef, lastName, nameList, quoteIdent, typeNameToSql } from "../sql/ast";
-import { alterTableParts, tokenize, type PgNode, type SqlStatement, type Token } from "../sql/parser";
+import { columnRef, lastName, nameList, quoteIdent, typeNameToSql, walk } from "../sql/ast";
+import { alterTableParts, byteToChar, spliceText, splitStatements, tokenize, type PgNode, type SqlStatement, type Token } from "../sql/parser";
 import { findColumn, findTable, type CatalogSnapshot, type TableInfo } from "./introspect";
+import { castTo, cutoverRecovery, lengthPrecheck, reverseConversion } from "./type-change";
 
 /**
  * Deterministic zero-downtime rewriter: turns a migration into expand / backfill / contract
@@ -34,6 +35,8 @@ export interface FkIndex {
 }
 
 export interface MigrationPlan {
+  /** Read-only checks that run before anything else and stop the migration. */
+  prechecks: string[];
   metaExpand: string[];
   cicExpand: string[];
   backfill: string[];
@@ -46,6 +49,8 @@ export interface MigrationPlan {
   /** Index drops that must follow the schema revert: a unique index cannot be dropped while its constraint exists. */
   rollbackIndexesAfter: string[];
   rollbackMeta: string[][];
+  /** Per swapped column: recovers what was written after the cutover, before anything is dropped. */
+  rollbackPrepare: string[][];
   rollbackSwaps: string[][];
   analyzeTables: Set<string>;
   notes: string[];
@@ -57,6 +62,19 @@ export interface MigrationPlan {
   swapped: Map<string, Set<string>>;
   /** table → column → shadow name, while the swap is pending. */
   shadows: Map<string, Map<string, string>>;
+  /** What Gate 1 needs to replay writes that land between the swap and a rollback. */
+  cutovers: Cutover[];
+}
+
+export interface Cutover {
+  /** Qualified table name. */
+  table: string;
+  column: string;
+  legacy: string;
+  /** The migration's conversion of `column` (holding the old type again), cast to the new type. */
+  converted: string;
+  /** False when rows written after the cutover cannot be converted back. */
+  reversible: boolean;
 }
 
 function oneLine(s: string) {
@@ -79,19 +97,26 @@ function shortName(parts: string[], suffix: string) {
 
 const FK_ACTION: Record<string, string> = { a: "NO ACTION", r: "RESTRICT", c: "CASCADE", n: "SET NULL", d: "SET DEFAULT" };
 
-/** Replaces bare identifier tokens equal to `from` with `to` (not after a dot, not inside strings). */
+/**
+ * Replaces every reference to column `from` in an expression, with or without the table name in
+ * front. References are taken from the parse tree: a type, function or string that merely spells
+ * the same (`date::date`) stays as it is.
+ */
 export async function renameIdentifier(text: string, from: string, to: string): Promise<string> {
-  const toks = await tokenize(text);
-  const edits: { start: number; end: number; rep: string }[] = [];
-  toks.forEach((t, i) => {
-    const bare = t.text.startsWith('"') ? t.text.slice(1, -1) : t.text.toLowerCase();
-    if (bare === from && (t.kind === "IDENT" || t.keyword) && toks[i - 1]?.text !== "." && toks[i + 1]?.text !== "(") {
-      edits.push({ start: t.start, end: t.end, rep: to });
-    }
+  const lead = "SELECT ";
+  const sql = lead + text;
+  const [stmt] = await splitStatements(sql, "Expression");
+  /** Character offset → number of name parts (`t.c` has two). */
+  const refs = new Map<number, number>();
+  walk(stmt.node, (type, ref) => {
+    if (type === "ColumnRef" && columnRef(ref)?.column === from) refs.set(byteToChar(sql, ref.location ?? 0), ref.fields.length);
   });
-  let out = text;
-  for (const e of edits.sort((a, b) => b.start - a.start)) out = out.slice(0, e.start) + e.rep + out.slice(e.end);
-  return out;
+  const toks = await tokenize(sql);
+  const edits = toks.flatMap((t, i) => {
+    const parts = refs.get(t.start);
+    return parts ? [{ start: t.start, end: toks[i + 2 * (parts - 1)].end, replacement: to }] : [];
+  });
+  return spliceText(sql, edits).slice(lead.length);
 }
 
 /** Text of the balanced parenthesised group starting at token index `open`. */
@@ -126,6 +151,7 @@ function exprColumns(n: PgNode): string[] {
 
 export function emptyPlan(): MigrationPlan {
   return {
+    prechecks: [],
     metaExpand: [],
     cicExpand: [],
     backfill: [],
@@ -137,6 +163,7 @@ export function emptyPlan(): MigrationPlan {
     rollbackIndexes: [],
     rollbackIndexesAfter: [],
     rollbackMeta: [],
+    rollbackPrepare: [],
     rollbackSwaps: [],
     analyzeTables: new Set(),
     notes: [],
@@ -146,6 +173,7 @@ export function emptyPlan(): MigrationPlan {
     fkIndexes: [],
     swapped: new Map(),
     shadows: new Map(),
+    cutovers: [],
   };
 }
 
@@ -480,7 +508,9 @@ function setNotNull(col: string, t: TableInfo, ctx: Ctx, newColumn = false) {
   const existing = findColumn(t, col);
   if (existing?.notNull && !newColumn) return;
   const helper = shortName(["sp", t.name, col], "not_null");
-  ctx.plan.metaExpand.push(`${head} ADD CONSTRAINT ${quoteIdent(helper)} CHECK (${quoteIdent(col)} IS NOT NULL) NOT VALID`);
+  // Added after the backfill, not in the expand phase: NOT VALID is still enforced on every
+  // update, so any UPDATE of a row that is not filled yet would fail.
+  ctx.plan.validate.push(`${head} ADD CONSTRAINT ${quoteIdent(helper)} CHECK (${quoteIdent(col)} IS NOT NULL) NOT VALID`);
   ctx.plan.validate.push(`${head} VALIDATE CONSTRAINT ${quoteIdent(helper)}`);
   ctx.plan.notNull.push(`${head} ALTER COLUMN ${quoteIdent(col)} SET NOT NULL`);
   ctx.plan.notNull.push(`${head} DROP CONSTRAINT ${quoteIdent(helper)}`);
@@ -561,11 +591,20 @@ async function alterType(cmd: PgNode, part: string, t: TableInfo, ctx: Ctx) {
     return kept(ctx, `${head} ${part}`, `cannot shadow-swap ${colName}: it has dependent indexes, constraints, defaults or views`);
   }
 
+  // The sync trigger and the rollback follow this one column. With a second column in the formula,
+  // a later change to that one could not be told apart from a change to this one.
+  const others = exprColumns(def?.raw_default).filter((c) => c !== colName);
+  if (others.length || JSON.stringify(def?.raw_default ?? null).includes("A_Star")) {
+    return kept(ctx, `${head} ${part}`, `cannot shadow-swap ${colName}: its USING expression also reads ${others.join(", ") || "the whole row"}`);
+  }
+
   const shadow = shortName([colName], "new");
   const legacy = shortName([colName], "old");
   const fn = shortName(["sp_sync", t.name, colName], "fn");
   const trg = shortName(["sp_sync", t.name, colName], "trg");
-  const conv = usingText ?? `${quoteIdent(colName)}::${newType}`;
+  // Without USING the value is assigned, not cast: like the ALTER it replaces, an assignment
+  // refuses a value that is too long, where an explicit cast would cut it.
+  const conv = usingText ?? quoteIdent(colName);
   const convNew = await renameIdentifier(conv, colName, `NEW.${quoteIdent(colName)}`);
   const helper = shortName(["sp", t.name, shadow], "not_null");
   const rbHelper = shortName(["sp_rb", t.name, colName], "not_null");
@@ -583,11 +622,13 @@ async function alterType(cmd: PgNode, part: string, t: TableInfo, ctx: Ctx) {
   ctx.plan.metaExpand.push(
     `CREATE TRIGGER ${quoteIdent(trg)} BEFORE INSERT OR UPDATE OF ${quoteIdent(colName)} ON ${t.qualified} FOR EACH ROW EXECUTE FUNCTION ${quoteIdent(fn)}()`
   );
-  if (col.notNull) {
-    ctx.plan.metaExpand.push(`${head} ADD CONSTRAINT ${quoteIdent(helper)} CHECK (${quoteIdent(shadow)} IS NOT NULL) NOT VALID`);
-  }
   ctx.plan.backfill.push(batchedUpdate(t, `${quoteIdent(shadow)} = ${conv}`, `${quoteIdent(shadow)} IS NULL AND ${quoteIdent(colName)} IS NOT NULL`));
-  if (col.notNull) ctx.plan.validate.push(`${head} VALIDATE CONSTRAINT ${quoteIdent(helper)}`);
+  if (col.notNull) {
+    // Only after the backfill: NOT VALID is still enforced on every update, so before it any
+    // UPDATE of a row that has no shadow value yet would fail.
+    ctx.plan.validate.push(`${head} ADD CONSTRAINT ${quoteIdent(helper)} CHECK (${quoteIdent(shadow)} IS NOT NULL) NOT VALID`);
+    ctx.plan.validate.push(`${head} VALIDATE CONSTRAINT ${quoteIdent(helper)}`);
+  }
 
   const swap = [`BEGIN`, `SET LOCAL lock_timeout = '2s'`];
   if (col.notNull) {
@@ -602,26 +643,53 @@ async function alterType(cmd: PgNode, part: string, t: TableInfo, ctx: Ctx) {
   swap.push(`COMMIT`);
   ctx.plan.swaps.push(swap);
 
-  const back: string[] = [];
-  if (col.notNull) {
-    back.push(`SET lock_timeout = '2s'`);
-    back.push(`${head} ADD CONSTRAINT ${quoteIdent(rbHelper)} CHECK (${quoteIdent(legacy)} IS NOT NULL) NOT VALID`);
-    back.push(`${head} VALIDATE CONSTRAINT ${quoteIdent(rbHelper)}`);
-    back.push(`RESET lock_timeout`);
-  }
-  back.push(`BEGIN`, `SET LOCAL lock_timeout = '2s'`);
+  const reverse = reverseConversion(def?.raw_default, colName, col.type, newType);
+  const recovery = await cutoverRecovery({
+    table: t,
+    column: colName,
+    legacy,
+    oldType: col.type,
+    newType,
+    notNull: col.notNull,
+    forward: (ref) => renameIdentifier(conv, colName, ref),
+    reverse,
+    fn: shortName(["sp_rb", t.name, colName], "fn"),
+    trigger: shortName(["sp_rb", t.name, colName], "trg"),
+    backfill: (setSql, whereSql) => batchedUpdate(t, setSql, whereSql),
+  });
+  ctx.plan.rollbackPrepare.push(recovery.prepare);
+  ctx.plan.cutovers.push({ table: t.qualified, column: colName, legacy, converted: castTo(conv, newType), reversible: reverse !== null });
+
+  const back = [
+    `SET lock_timeout = '2s'`,
+    `${head} ADD CONSTRAINT ${quoteIdent(rbHelper)} CHECK (${recovery.guard}) NOT VALID`,
+    `${head} VALIDATE CONSTRAINT ${quoteIdent(rbHelper)}`,
+    `RESET lock_timeout`,
+    `BEGIN`,
+    `SET LOCAL lock_timeout = '2s'`,
+    ...recovery.cleanup,
+  ];
   back.push(`${head} RENAME COLUMN ${quoteIdent(colName)} TO ${quoteIdent(shadow)}`);
   back.push(`${head} RENAME COLUMN ${quoteIdent(legacy)} TO ${quoteIdent(colName)}`);
-  if (col.notNull) {
-    back.push(`${head} ALTER COLUMN ${quoteIdent(colName)} SET NOT NULL`);
-    back.push(`${head} DROP CONSTRAINT ${quoteIdent(rbHelper)}`);
-  }
+  if (col.notNull) back.push(`${head} ALTER COLUMN ${quoteIdent(colName)} SET NOT NULL`);
+  back.push(`${head} DROP CONSTRAINT ${quoteIdent(rbHelper)}`);
   back.push(`${head} DROP COLUMN ${quoteIdent(shadow)}`);
   back.push(`COMMIT`);
   ctx.plan.rollbackSwaps.push(back);
   ctx.plan.notes.push(
-    `${t.name}.${colName}: ${col.type} → ${newType} done as expand/backfill/contract — shadow column ${shadow} kept in sync by trigger ${trg}, batched backfill, then an instant rename swap; the original values stay in ${legacy} for a lossless rollback.`
+    `${t.name}.${colName}: ${col.type} → ${newType} done as expand/backfill/contract — shadow column ${shadow} kept in sync by trigger ${trg}, batched backfill, then an instant rename swap. The original values stay in ${legacy}; ${
+      reverse
+        ? `the rollback converts rows written after the swap back to ${col.type}, and stops before the swap back if one does not fit.`
+        : `the conversion has no known reverse, so the rollback stops instead of losing rows written after the swap.`
+    }`
   );
+  if (!reverse) ctx.plan.irreversible.push(`values written to ${t.name}.${colName} after the column swap (the conversion has no known reverse)`);
+
+  const precheck = usingText ? null : lengthPrecheck(t, colName, newType);
+  if (precheck) {
+    ctx.plan.prechecks.push(precheck);
+    ctx.plan.notes.push(`${t.name}.${colName}: a check runs first and stops the migration if a value is too long for ${newType}, as the ALTER would; nothing is cut.`);
+  }
 }
 
 /** Builds the deterministic migration plan for a parsed migration. */
@@ -767,6 +835,10 @@ export function assemblePatch(
   const withComment = (i: { sql: string; comment?: string }) => (i.comment ? `-- ${i.comment}\n${i.sql}` : i.sql);
 
   const expand: string[] = [];
+  if (plan.prechecks.length) {
+    expand.push(`-- Precheck: read-only, stops here if the existing data does not fit the new type\n${plan.prechecks[0]}`);
+    expand.push(...plan.prechecks.slice(1));
+  }
   if (plan.metaExpand.length) {
     expand.push("-- Phase 1 · EXPAND: instant, metadata-only changes; each waits at most 2s for its lock\nSET lock_timeout = '2s'");
     expand.push(...plan.metaExpand);
@@ -807,7 +879,7 @@ export function assemblePatch(
   for (const i of indexes) analyze.add(i.table);
   if (analyze.size) contract.push(`-- Refresh planner statistics\nANALYZE ${[...analyze].join(", ")}`);
 
-  const rollback: string[] = [];
+  const rollback: string[] = plan.rollbackPrepare.flat();
   const idxRb = [...indexes.map((i) => i.rollback), ...fkIdx.map((f) => f.rollback), ...plan.rollbackIndexes];
   if (idxRb.length) {
     rollback.push(`-- Drop new indexes first (CONCURRENTLY, outside transactions)\n${idxRb[0]}`);
@@ -828,7 +900,7 @@ export function assemblePatch(
     rollback.push(...plan.rollbackIndexesAfter.slice(1));
   }
   [...plan.rollbackSwaps].reverse().forEach((sw) => {
-    rollback.push(`-- Swap back to the original column (original values were never modified)\n${sw[0]}`);
+    rollback.push(`-- Swap back to the original column (values from before the swap were never modified)\n${sw[0]}`);
     rollback.push(...sw.slice(1));
   });
   for (const c of commentMeta) rollback.push(c);

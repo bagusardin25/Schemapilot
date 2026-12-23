@@ -1,5 +1,5 @@
 /**
- * Copies the three LLM provider keys from .env.local to the linked Vercel project (Production and
+ * Copies the LLM provider keys from .env.local to the linked Vercel project (Production and
  * Preview, stored as Secret), through the Vercel CLI this machine is already logged in to.
  * The values are never printed: the output names each variable and its length only.
  *
@@ -13,7 +13,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 
-const NAMES = ["GOOGLE_GENERATIVE_AI_API_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY"];
+const NAMES = ["GOOGLE_GENERATIVE_AI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY"];
 const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");
 const fileArg = args.find((a) => a.startsWith("--file="))?.slice("--file=".length);

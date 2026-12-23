@@ -42,6 +42,11 @@ function makeByteToChar(sql: string) {
   };
 }
 
+/** String index of a byte offset, as found in the parse tree's `location` fields. */
+export function byteToChar(sql: string, byte: number): number {
+  return makeByteToChar(sql)(byte);
+}
+
 function lineCol(sql: string, charIndex: number) {
   const before = sql.slice(0, charIndex);
   const line = before.split("\n").length;

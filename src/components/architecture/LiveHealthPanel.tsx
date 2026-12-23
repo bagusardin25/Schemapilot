@@ -4,9 +4,9 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, Braces, Cpu, Database, Layers, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-const PROVIDER_IDS = ["google", "openai", "deepseek"] as const;
+const PROVIDER_IDS = ["google", "openai", "anthropic", "deepseek"] as const;
 type ProviderId = (typeof PROVIDER_IDS)[number];
-const PROVIDER_NAMES: Record<ProviderId, string> = { google: "Gemini", openai: "OpenAI", deepseek: "DeepSeek" };
+const PROVIDER_NAMES: Record<ProviderId, string> = { google: "Gemini", openai: "OpenAI", anthropic: "Anthropic", deepseek: "DeepSeek" };
 
 /** The subset of GET /api/health this panel renders. */
 interface HealthSnapshot {
@@ -229,10 +229,10 @@ export function LiveHealthPanel() {
           }
           detail={
             !data || !providers
-              ? "Gemini, OpenAI and DeepSeek share the agents and back each other up; deterministic engine last."
+              ? "Gemini, OpenAI and Anthropic share the agents and back each other up; deterministic engine last."
               : data.llm.active
                 ? `${leadSummary || `${configured.length} provider${configured.length === 1 ? "" : "s"} configured`} · the others back each one up · deterministic engine last${restingSummary ? ` · ${restingSummary}` : ""}`
-                : `No server API key configured: every agent uses the deterministic engine${data.llm.byok ? "; a BYOK key enables Gemini, OpenAI or DeepSeek per audit" : ""}.`
+                : `No server API key configured: every agent uses the deterministic engine${data.llm.byok ? "; a BYOK key enables Gemini, OpenAI, Anthropic or DeepSeek per audit" : ""}.`
           }
         />
         <Tile
