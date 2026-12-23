@@ -86,7 +86,7 @@ function wantsStream(req: Request): boolean {
 
 /**
  * POST /api/audits — validates the request, applies the per-IP limit (guest, or the looser BYOK
- * ceiling when `x-byok-key` carries a Gemini, OpenAI or DeepSeek key) and queues the closed loop. Two forms:
+ * ceiling when `x-byok-key` carries a Gemini, OpenAI, Anthropic or DeepSeek key) and queues the closed loop. Two forms:
  *
  * - Stream (`Accept: text/event-stream` or `?stream=1`): the response itself is the SSE stream
  *   of the run, from an `event: accepted` frame to `audit_completed` (which carries the full
@@ -133,7 +133,7 @@ export async function POST(req: Request) {
     return apiError(
       400,
       "invalid_byok_key",
-      "The x-byok-key header does not look like a Google Gemini (AIza… or AQ.…), OpenAI (sk-…) or DeepSeek (sk-…) API key for the provider named in x-byok-provider."
+      "The x-byok-key header does not look like a Google Gemini (AIza… or AQ.…), OpenAI (sk-…), Anthropic (sk-ant-…) or DeepSeek (sk-…) API key for the provider named in x-byok-provider."
     );
   }
   if (byokKey && isRejectedByok(byokKey)) {
@@ -166,7 +166,7 @@ export async function POST(req: Request) {
     const minutes = Math.ceil(decision.retryAfterSec / 60);
     const message = byokKey
       ? `Limit reached: ${max} audits per hour per IP, even with your own key. Try again in ${minutes} min.`
-      : `Guest limit reached: ${max} audits per hour per IP on the server's AI keys. Add your own Gemini, OpenAI or DeepSeek key (sent per request, never stored) or try again in ${minutes} min.`;
+      : `Guest limit reached: ${max} audits per hour per IP on the server's AI keys. Add your own Gemini, OpenAI, Anthropic or DeepSeek key (sent per request, never stored) or try again in ${minutes} min.`;
     return apiError(
       429,
       "rate_limited",

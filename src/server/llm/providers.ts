@@ -1,4 +1,5 @@
 import { generateText, Output, type LanguageModel } from "ai";
+import { createAnthropic } from "@ai-sdk/anthropic";
 import { createDeepSeek } from "@ai-sdk/deepseek";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
@@ -6,16 +7,16 @@ import type { z } from "zod";
 import { config } from "../config";
 
 /**
- * LLM access for the agents. Up to three providers (Gemini, OpenAI, DeepSeek) share one audit:
+ * LLM access for the agents. Up to four providers (Gemini, OpenAI, Anthropic, DeepSeek) share one audit:
  *
- * - Role routing: every agent has a lead provider, so a normal audit already uses all three.
+ * - Role routing: every agent has a lead provider, so a normal audit already uses several.
  * - Backup: when the lead errors, times out or returns an answer the agent's own checks reject,
  *   the next provider in the ring answers instead; the deterministic engine is the last resort.
  * - Rotation: when a gate rejects the optimizer's patch, the next iteration is led by the next
  *   provider, so a different model gets the retry together with the gate's diagnostic.
  * - Circuit breaker: what fails hard is skipped for the rest of that audit, so it costs one
- *   failed call, not one per agent. A bad key or an unreachable host takes the whole provider
- *   out; a quota, an unknown model or a timeout takes out that one model, and the provider's
+ *   failed call, not one per agent. A bad key, an empty balance or an unreachable host takes the whole
+ *   provider out; a quota, an unknown model or a timeout takes out that one model, and the provider's
  *   fast model may still answer a reasoning call as the last resort. With the server's own keys
  *   the breaker is remembered for a few minutes, so the next audits skip the dead model too.
  *
@@ -24,30 +25,31 @@ import { config } from "../config";
  */
 
 export type Tier = "fast" | "reasoning";
-export type ProviderName = "google" | "openai" | "deepseek";
+export type ProviderName = "google" | "openai" | "anthropic" | "deepseek";
 export type AgentRole = "profiler" | "seeder" | "lock_auditor" | "optimizer" | "synthesizer";
 
 /** The order providers hand work to each other in. */
-export const PROVIDER_RING: readonly ProviderName[] = ["google", "openai", "deepseek"];
+export const PROVIDER_RING: readonly ProviderName[] = ["google", "openai", "anthropic", "deepseek"];
 
-export const PROVIDER_LABELS: Record<ProviderName, string> = { google: "Google Gemini", openai: "OpenAI", deepseek: "DeepSeek" };
+export const PROVIDER_LABELS: Record<ProviderName, string> = { google: "Google Gemini", openai: "OpenAI", anthropic: "Anthropic", deepseek: "DeepSeek" };
 
 /**
  * Lead provider per agent unless SP_LLM_ROUTING says otherwise. The four fast calls are spread
- * over the three providers; the Optimizer, the one reasoning call, leads with OpenAI because
- * free-tier Gemini keys carry no quota for Gemini's reasoning model.
+ * over Gemini, OpenAI and Anthropic; the Optimizer, the one reasoning call, leads with OpenAI
+ * because free-tier Gemini keys carry no quota for Gemini's reasoning model. DeepSeek leads no
+ * agent: with a key it only backs the others up.
  */
 const DEFAULT_ROUTING: Record<AgentRole, ProviderName> = {
   profiler: "google",
-  seeder: "deepseek",
+  seeder: "anthropic",
   lock_auditor: "openai",
   optimizer: "openai",
-  synthesizer: "deepseek",
+  synthesizer: "anthropic",
 };
 
-const PROVIDER_ALIASES: Record<string, ProviderName> = { google: "google", gemini: "google", openai: "openai", gpt: "openai", deepseek: "deepseek" };
+const PROVIDER_ALIASES: Record<string, ProviderName> = { google: "google", gemini: "google", openai: "openai", gpt: "openai", anthropic: "anthropic", claude: "anthropic", deepseek: "deepseek" };
 
-/** Parses "profiler=google,seeder=deepseek"; unknown agents or providers are ignored. */
+/** Parses "profiler=google,seeder=anthropic"; unknown agents or providers are ignored. */
 export function parseRouting(spec: string): Record<AgentRole, ProviderName> {
   const routing = { ...DEFAULT_ROUTING };
   for (const pair of spec.split(/[,;\s]+/)) {
@@ -135,7 +137,7 @@ const KEY_PATTERNS = [
  */
 export function redact(text: string): string {
   let out = text;
-  for (const key of [config.llm.googleApiKey, config.llm.openaiApiKey, config.llm.deepseekApiKey, config.githubToken]) {
+  for (const key of [config.llm.googleApiKey, config.llm.openaiApiKey, config.llm.anthropicApiKey, config.llm.deepseekApiKey, config.githubToken]) {
     if (key) out = out.split(key).join("[redacted]");
   }
   for (const re of KEY_PATTERNS) out = out.replace(re, (m, p1) => (typeof p1 === "string" && m.startsWith(p1) ? `${p1}[redacted]` : "[redacted]"));
@@ -144,32 +146,40 @@ export function redact(text: string): string {
 
 /** Gemini keys: the classic "AIza…" form, and the "AQ.…" form Google issues for newer keys. */
 const GOOGLE_KEY = /^(?:AIza[0-9A-Za-z_\-]{30,120}|AQ\.[0-9A-Za-z_\-]{20,200})$/;
+/** Anthropic keys have a prefix of their own inside the "sk-" family. */
+const ANTHROPIC_KEY = /^sk-ant-[0-9A-Za-z_\-]{20,240}$/;
 /** OpenAI and DeepSeek keys share the "sk-" prefix, so the prefix alone cannot tell them apart. */
-const SK_KEY = /^sk-[0-9A-Za-z_\-]{20,240}$/;
+const SK_KEY = /^sk-(?!ant-)[0-9A-Za-z_\-]{20,240}$/;
 
 /**
  * Provider of a user-supplied key. `hint` is the provider the client named (x-byok-provider);
- * without it the well-known prefix decides, and an "sk-" key is taken as OpenAI.
+ * without it the well-known prefix decides, and a plain "sk-" key is taken as OpenAI.
  */
 export function detectByokProvider(key: string, hint?: string | null): ProviderName | null {
   const k = key.trim();
   const named = hint ? PROVIDER_ALIASES[hint.trim().toLowerCase()] : undefined;
   if (hint && !named) return null;
   if (named === "google") return GOOGLE_KEY.test(k) ? "google" : null;
+  if (named === "anthropic") return ANTHROPIC_KEY.test(k) ? "anthropic" : null;
   if (named) return SK_KEY.test(k) ? named : null;
   if (GOOGLE_KEY.test(k)) return "google";
+  if (ANTHROPIC_KEY.test(k)) return "anthropic";
   if (SK_KEY.test(k)) return "openai";
   return null;
 }
 
-function providerModels(name: ProviderName, apiKey: string): ProviderModels {
+export function providerModels(name: ProviderName, apiKey: string): ProviderModels {
   const ids = config.llm.models[name];
   const make =
     name === "google"
       ? createGoogleGenerativeAI({ apiKey })
       : name === "openai"
         ? createOpenAI({ apiKey })
-        : createDeepSeek({ apiKey });
+        : name === "anthropic"
+          ? // The address is explicit because the SDK would otherwise follow ANTHROPIC_BASE_URL, which
+            // other tools on a developer's machine set in a form it cannot use.
+            createAnthropic({ apiKey, baseURL: "https://api.anthropic.com/v1" })
+          : createDeepSeek({ apiKey });
   return {
     name,
     fast: { provider: name, modelId: ids.fast, model: make(ids.fast) },
@@ -178,7 +188,7 @@ function providerModels(name: ProviderName, apiKey: string): ProviderModels {
 }
 
 function serverKey(name: ProviderName): string | undefined {
-  return name === "google" ? config.llm.googleApiKey : name === "openai" ? config.llm.openaiApiKey : config.llm.deepseekApiKey;
+  return { google: config.llm.googleApiKey, openai: config.llm.openaiApiKey, anthropic: config.llm.anthropicApiKey, deepseek: config.llm.deepseekApiKey }[name];
 }
 
 /** Providers the server has a key for, in ring order. */
@@ -213,7 +223,7 @@ export function createLlmContext(opts: { byokKey?: string | null; byokProvider?:
  */
 const cooldowns = new Map<string, { until: number; why: string }>();
 
-const COOLDOWN_MS = { auth: 30 * 60_000, unknownModel: 30 * 60_000, quota: 10 * 60_000, transient: 2 * 60_000 };
+const COOLDOWN_MS = { auth: 30 * 60_000, unknownModel: 30 * 60_000, billing: 20 * 60_000, quota: 10 * 60_000, transient: 2 * 60_000 };
 
 function activeCooldowns(now = Date.now()): [string, { until: number; why: string }][] {
   for (const [key, c] of cooldowns) if (c.until <= now) cooldowns.delete(key);
@@ -290,7 +300,7 @@ type Outage = { scope: "provider" | "model"; cooldownMs: number };
 
 /**
  * Whether an error means something is unusable right now, as opposed to one answer that could
- * not be used. A rejected key or an unreachable host takes the provider out; an unknown model,
+ * not be used. A rejected key, an empty balance or an unreachable host takes the provider out; an unknown model,
  * a quota or rate limit, or a timeout takes out that model only (quotas are per model, and a
  * slow reasoning model says nothing about the fast one).
  */
@@ -307,6 +317,8 @@ function outageOf(e: unknown): Outage | null {
   if (status === 401 || status === 403 || /\b(?:invalid|incorrect|missing)\s+api\s+key\b|LoadAPIKey/i.test(text)) {
     return { scope: "provider", cooldownMs: COOLDOWN_MS.auth };
   }
+  // An account without credit: HTTP 402 (DeepSeek), or a 400 that says so (Anthropic). Topping up takes a while.
+  if (status === 402 || /insufficient balance|credit balance is too low/i.test(text)) return { scope: "provider", cooldownMs: COOLDOWN_MS.billing };
   if (status === 404) return { scope: "model", cooldownMs: COOLDOWN_MS.unknownModel };
   if (status === 429 || /quota|rate.?limit|resource.?exhausted|too many requests/i.test(text)) return { scope: "model", cooldownMs: COOLDOWN_MS.quota };
   if (status === 408 || status === 504) return { scope: "model", cooldownMs: COOLDOWN_MS.transient };
@@ -319,11 +331,15 @@ function outageOf(e: unknown): Outage | null {
 }
 
 /** Per-provider call settings. */
-function callSettings(ref: ModelRef) {
+function callSettings(ref: ModelRef): Pick<Parameters<typeof generateText>[0], "temperature" | "maxOutputTokens" | "providerOptions"> {
   if (ref.provider === "google") return { temperature: 0.2 };
   // OpenAI's current models reason on every call and take no temperature: the SDK drops one
   // with a warning per call, so none is sent.
   if (ref.provider === "openai") return {};
+  // Current Claude models refuse a temperature and always think, and what they think counts
+  // toward the output limit. Low effort keeps the call inside its timeout; the higher limit
+  // keeps the thinking from cutting the answer off.
+  if (ref.provider === "anthropic") return { maxOutputTokens: 16_000, providerOptions: { anthropic: { effort: "low" } } };
   // DeepSeek V4 thinks by default, and a thinking deepseek-v4-pro took 60 s on the optimizer's
   // prompt: twice the per-call timeout, so it never answered. Thinking is switched off on both
   // tiers; the answer is checked by the agent and measured by the gates either way.

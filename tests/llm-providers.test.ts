@@ -12,13 +12,14 @@ import {
   modelChain,
   parseRouting,
   PROVIDER_RING,
+  providerModels,
   redact,
   resetCooldowns,
   type LlmContext,
   type ProviderName,
 } from "../src/server/llm/providers";
 
-/** The three-provider layer, exercised with mock models (no network, no keys). */
+/** The provider layer, exercised with mock models (no network, no keys). */
 
 const usage = {
   inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
@@ -62,6 +63,15 @@ test("every agent has a lead provider and the other two back it up in ring order
   assert.deepEqual(ids(ctx, "fast", "lock_auditor"), ["openai-fast", "deepseek-fast", "google-fast"]);
   assert.deepEqual(ids(ctx, "reasoning", "optimizer"), ["openai-reasoning", "deepseek-reasoning", "google-reasoning"]);
   assert.deepEqual(ids(ctx, "fast", "synthesizer"), ["deepseek-fast", "google-fast", "openai-fast"]);
+});
+
+test("Anthropic leads the seeder and the synthesizer, and DeepSeek leads no agent", () => {
+  const ctx = context({ google: answers({}), openai: answers({}), anthropic: answers({}), deepseek: answers({}) });
+  assert.deepEqual(ids(ctx, "fast", "seeder"), ["anthropic-fast", "deepseek-fast", "google-fast", "openai-fast"]);
+  assert.deepEqual(ids(ctx, "fast", "synthesizer")[0], "anthropic-fast");
+  assert.deepEqual(ids(ctx, "reasoning", "optimizer", 1)[0], "anthropic-reasoning");
+  assert.ok(Object.values(ctx.routing).every((lead) => lead !== "deepseek"));
+  assert.equal(parseRouting("seeder=claude").seeder, "anthropic");
 });
 
 test("each optimizer iteration is led by the next provider in the ring", () => {
@@ -233,6 +243,74 @@ test("an sk- key needs the provider named to be taken as DeepSeek", () => {
   assert.equal(detectByokProvider(gemini, "deepseek"), null);
   assert.equal(detectByokProvider(sk, "somebody-else"), null);
   assert.equal(detectByokProvider(`sk-${"a".repeat(400)}`), null, "absurdly long keys are refused");
+});
+
+test("an Anthropic key is recognised by its own prefix and never taken for an OpenAI key", () => {
+  const key = `sk-ant-api03-${"a".repeat(80)}`;
+  assert.equal(detectByokProvider(key), "anthropic");
+  assert.equal(detectByokProvider(key, "anthropic"), "anthropic");
+  assert.equal(detectByokProvider(key, "openai"), null);
+  assert.equal(detectByokProvider(`sk-${"a".repeat(32)}`, "anthropic"), null);
+  assert.equal(redact(`x-api-key ${key} refused`), "x-api-key [redacted] refused");
+});
+
+test("a Claude call is sent the way the current models accept it", async () => {
+  const realFetch = globalThis.fetch;
+  const realBase = process.env.ANTHROPIC_BASE_URL;
+  // Set by other tools on some machines, without the /v1 the SDK needs.
+  process.env.ANTHROPIC_BASE_URL = "https://elsewhere.example";
+  const sent: { url: string; body: Record<string, any>; headers: Headers }[] = [];
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    sent.push({ url: String(input), body: JSON.parse(String(init?.body)), headers: new Headers(init?.headers) });
+    return Response.json({
+      id: "msg_1",
+      type: "message",
+      role: "assistant",
+      model: "claude-opus-5-6",
+      content: [{ type: "text", text: JSON.stringify({ answer: "ok" }) }],
+      stop_reason: "end_turn",
+      stop_sequence: null,
+      usage: { input_tokens: 10, output_tokens: 5 },
+    });
+  }) as typeof fetch;
+  try {
+    const key = `sk-ant-api03-${"a".repeat(80)}`;
+    // The deterministic test environment switches the server's LLMs off; a context is built by hand.
+    const provider = providerModels("anthropic", key);
+    const res = await generateStructured({ enabled: true, byok: "anthropic", providers: [provider], routing: parseRouting(""), down: new Map() }, { ...request, tier: "reasoning", role: "optimizer" });
+    assert.deepEqual(res.output, { answer: "ok" });
+    assert.equal(res.model, "claude-opus-5-6");
+    const [call] = sent;
+    assert.equal(call.url, "https://api.anthropic.com/v1/messages");
+    assert.equal(call.headers.get("x-api-key"), key);
+    assert.equal(call.body.output_config.effort, "low");
+    assert.equal(call.body.output_config.format.type, "json_schema");
+    assert.ok(call.body.max_tokens >= 16_000);
+    // Each of these is an HTTP 400 on Claude Opus 5.6.
+    for (const field of ["temperature", "top_p", "top_k", "tool_choice"]) assert.equal(field in call.body, false, field);
+    assert.notEqual(call.body.thinking?.type, "disabled");
+  } finally {
+    globalThis.fetch = realFetch;
+    if (realBase === undefined) delete process.env.ANTHROPIC_BASE_URL;
+    else process.env.ANTHROPIC_BASE_URL = realBase;
+  }
+});
+
+test("an account without credit is rested, so the next audits do not call it again", async () => {
+  for (const [status, message] of [[402, "Insufficient Balance"], [400, "Your credit balance is too low to access the Anthropic API."]] as const) {
+    resetCooldowns();
+    const broke = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw Object.assign(new Error(message), { statusCode: status });
+      },
+    });
+    const ctx = context({ anthropic: broke, google: answers({ answer: "ok" }) });
+    const res = await generateStructured(ctx, { ...request, role: "seeder" });
+    assert.equal(res.model, "google-fast");
+    assert.ok(ctx.down.has("anthropic"), `HTTP ${status}`);
+    assert.deepEqual(coolingDown().map((r) => r.target), ["anthropic"]);
+  }
+  resetCooldowns();
 });
 
 test("the synthesizer may name SQL types and versions but not invent measurements", () => {
