@@ -2,6 +2,7 @@ import type { ExplainPlanNode, GateVerdictRecord, QueryEquivalence } from "@/lib
 import type { ToolName } from "@/lib/audit-events";
 import type { ReadMeasurement, WriteMeasurement } from "./explain";
 import type { LockFinding } from "./locks";
+import type { Cutover } from "./rewrite";
 
 /** A sandbox tool call, reported to the orchestrator for the live trace. */
 export interface ToolEvent {
@@ -59,6 +60,8 @@ export interface PatchProposal {
   notes: string[];
   /** Extra columns the patch is allowed to leave behind (`table.column`), e.g. swap legacy columns. */
   allowedExtraColumns: string[];
+  /** Columns the patch swaps; Gate 1 rolls back rows written after each swap. */
+  cutovers?: Cutover[];
   irreversible: string[];
   unresolved: string[];
   tokens?: number;

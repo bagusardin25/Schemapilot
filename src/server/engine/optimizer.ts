@@ -282,6 +282,7 @@ export function buildProposal(
     rationale: lines.join("\n"),
     notes,
     allowedExtraColumns: legacyColumns(inp.plan),
+    cutovers: [...inp.plan.cutovers],
     irreversible: [...inp.plan.irreversible],
     unresolved: [...inp.plan.unresolved],
   };

@@ -17,6 +17,8 @@ import {
   type TableFingerprint,
 } from "./introspect";
 import { classifyLocks, type LockFinding } from "./locks";
+import type { Cutover } from "./rewrite";
+import { quoteIdent } from "../sql/ast";
 import { runStatements, type RunResult, type StatementRun } from "./migration";
 import type { EngineHooks, GateDiagnostics, PatchProposal, ReadPair, VerificationResult, WritePair } from "./types";
 
@@ -232,7 +234,45 @@ function emptyDiagnostics(): GateDiagnostics {
   };
 }
 
-/** Replays a proposal through all three gates. */
+/** Rows per swapped column that Gate 1 treats as written after the swap. */
+const CUTOVER_ROWS = 25;
+
+/**
+ * After a column swap the application only writes the new column. Emptying the old one on a few
+ * rows puts them in that state, so the rollback has to recover their value from the new column.
+ * `settle` counts the rows that did not come back, then restores the exact seeded values
+ * (a text '007' returns as '7') so the table fingerprint can still be compared.
+ */
+async function writeAfterCutover(sb: Sandbox, cat: CatalogSnapshot, cutovers: Cutover[]) {
+  const probes: { cutover: Cutover; probe: string; join: string; rows: number }[] = [];
+  for (const [i, c] of cutovers.entries()) {
+    const pk = findTable(cat, c.table)?.constraints.find((k) => k.type === "p")?.columns;
+    if (!c.reversible || !pk?.length) continue;
+    const probe = `pg_temp.sp_cutover_${i}`;
+    const [col, old] = [quoteIdent(c.column), quoteIdent(c.legacy)];
+    const join = pk.map((k, j) => `${c.table}.${quoteIdent(k)} = p.sp_k${j}`).join(" AND ");
+    await sb.exec(
+      `CREATE TEMP TABLE sp_cutover_${i} AS SELECT ${pk.map((k, j) => `${quoteIdent(k)} AS sp_k${j}`).join(", ")}, ${col} AS sp_new, ${old} AS sp_old FROM ${c.table} WHERE ${col} IS NOT NULL AND ${old} IS NOT NULL LIMIT ${CUTOVER_ROWS}`
+    );
+    const [res] = await sb.exec(`UPDATE ${c.table} SET ${old} = NULL FROM ${probe} p WHERE ${join}`);
+    probes.push({ cutover: c, probe, join, rows: res?.affectedRows ?? 0 });
+  }
+  return {
+    rows: probes.reduce((n, p) => n + p.rows, 0),
+    async settle(): Promise<string[]> {
+      const lost: string[] = [];
+      for (const { cutover: c, probe, join, rows } of probes) {
+        const col = quoteIdent(c.column);
+        const r = await sb.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${c.table}, ${probe} p WHERE ${join} AND (${c.converted})::text IS DISTINCT FROM p.sp_new::text`);
+        if (r.rows[0]?.n) lost.push(`${c.table}.${c.column}: ${r.rows[0].n} of ${rows} rows written after the column swap lost their value in the rollback`);
+        await sb.exec(`UPDATE ${c.table} SET ${col} = p.sp_old FROM ${probe} p WHERE ${join} AND ${c.table}.${col}::text IS DISTINCT FROM p.sp_old::text`);
+        await sb.exec(`DROP TABLE ${probe}`);
+      }
+      return lost;
+    },
+  };
+}
+
 /**
  * Baseline for one write: among the measurements taken before the patch (A) and after its
  * rollback (A2), the cheaper one that was replayed in the same mode as the post-patch run.
@@ -246,6 +286,7 @@ function pickWriteBaseline(a1: WriteMeasurement | undefined, a2: WriteMeasuremen
 /** READs whose baseline is under this are re-measured in the verification sandbox (ms). */
 const READ_BRACKET_MAX_MS = 400;
 
+/** Replays a proposal through all three gates. */
 export async function verifyProposal(ref: VerifyReference, proposal: PatchProposal, hooks: EngineHooks = {}): Promise<VerificationResult> {
   const t0 = performance.now();
   const tool = hooks.onTool ?? (() => undefined);
@@ -488,11 +529,13 @@ export async function verifyProposal(ref: VerifyReference, proposal: PatchPropos
 
         // Rollback test (it undoes the patch).
         const rbStart = performance.now();
+        const late = await writeAfterCutover(sb, cat, proposal.cutovers ?? []);
         const rbRun = await runStatements(sb, rollback.stmts, { timeoutMs: 30_000 });
         let rbSchemaOk = false;
         const rbDiff: string[] = [];
         const rbData: string[] = [];
         if (!rbRun.failed) {
+          rbData.push(...(await late.settle()));
           const after = await introspect(sb);
           const fb = filterCatalog(ref.baseline, ref.irreversible);
           const fa = filterCatalog(after, ref.irreversible);
@@ -529,7 +572,7 @@ export async function verifyProposal(ref: VerifyReference, proposal: PatchPropos
           summary: rbRun.failed
             ? `Rollback failed at statement ${rbRun.failed.index + 1}: ${clip(rbRun.failed.error ?? "error", 140)}`
             : rbSchemaOk && !rbData.length
-              ? `Rollback restored the baseline schema and ${ref.baselineData.size - ref.irreversible.dataTables.size} table fingerprint${ref.baselineData.size === 1 ? "" : "s"} exactly`
+              ? `Rollback restored the baseline schema and ${ref.baselineData.size - ref.irreversible.dataTables.size} table fingerprint${ref.baselineData.size === 1 ? "" : "s"} exactly${late.rows ? `, including ${late.rows} rows written after the column swap` : ""}`
               : `Rollback ran but did not restore the baseline: ${[...rbDiff, ...rbData].slice(0, 2).join("; ")}`,
         });
 
