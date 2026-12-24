@@ -1,6 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
+import { BRAND } from "@/lib/brand";
 
 /**
  * Oversized embossed display wordmark shown at the bottom of the landing-page footer only.
@@ -17,7 +18,7 @@ export function FooterWordmark() {
       className="footer-wordmark pointer-events-none mx-auto -mt-4 max-w-7xl select-none px-4 pb-2 sm:-mt-6 sm:px-6 sm:pb-4 lg:px-8"
     >
       <svg
-        viewBox="0 0 1200 188"
+        viewBox="0 0 1200 246"
         role="presentation"
         className="block h-auto w-full overflow-visible"
       >
@@ -35,7 +36,7 @@ export function FooterWordmark() {
         </defs>
         <text
           x="600"
-          y="152"
+          y="198"
           textAnchor="middle"
           fill="url(#sp-footer-wordmark-fill)"
           stroke="url(#sp-footer-wordmark-stroke)"
@@ -45,13 +46,13 @@ export function FooterWordmark() {
           paintOrder="stroke fill"
           style={{
             fontFamily: "var(--font-sans), ui-sans-serif, system-ui, sans-serif",
-            fontSize: "184px",
+            fontSize: "242px",
             fontWeight: 800,
             fontStyle: "italic",
             letterSpacing: "-0.045em",
           }}
         >
-          SchemaPilot
+          {BRAND.name}
         </text>
       </svg>
     </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Activity, Braces, Cpu, Database, Layers, RefreshCw } from "lucide-react";
+import { Braces, Cpu, Database, Layers, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const PROVIDER_IDS = ["google", "openai", "anthropic", "deepseek"] as const;
@@ -25,14 +25,11 @@ interface HealthSnapshot {
     /** Providers or models the server's keys failed on hard and audits are skipping for now. */
     resting?: { target: string; why: string; retryInSec: number }[];
   };
-  store: { kind: string };
   queue: { active: number; queued: number; maxConcurrent: number; maxQueued: number };
   limits: {
+    checksPerHourPerIp: number;
     auditsPerHourPerIp: number;
-    byokAuditsPerHourPerIp: number;
-    maxWorkloadQueries: number;
     maxIterations: number;
-    writeBudgetPct: number;
     auditTimeoutSec: number;
   };
 }
@@ -144,8 +141,9 @@ export function LiveHealthPanel() {
   /** "Gemini leads profiler, optimizer" for each configured provider that leads an agent. */
   const leadSummary = providers
     ? configured
-        .filter((p) => providers[p].leads.length)
-        .map((p) => `${PROVIDER_NAMES[p]} leads ${providers[p].leads.map((a) => a.replace("_", " ")).join(", ")}`)
+        .map((p) => ({ p, leads: providers[p].leads.filter((a) => a === "cartographer" || a === "repairer") }))
+        .filter((x) => x.leads.length)
+        .map((x) => `${PROVIDER_NAMES[x.p]} leads the ${x.leads.join(" and the ")}`)
         .join(" · ")
     : "";
   /** "gemini-4-neon resting for 8 min" for what the server's keys cannot use right now. */
@@ -154,12 +152,11 @@ export function LiveHealthPanel() {
     .join(" · ");
 
   return (
-    <section aria-labelledby="live-health-heading" className="card mt-6 p-5 sm:p-6">
+    <section aria-labelledby="live-health-heading" >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <Activity className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden="true" />
-          <h2 id="live-health-heading" className="scroll-mt-24 text-[15px] font-medium text-fg">
-            Live system status
+          <h2 id="live-health-heading" className="display-serif scroll-mt-24 text-[1.75rem] sm:text-[2rem]">
+            Live status
           </h2>
           <span
             role="status"
@@ -191,7 +188,7 @@ export function LiveHealthPanel() {
         <p className="mt-4 text-xs text-bad">The health endpoint did not answer ({load.message}).</p>
       ) : null}
 
-      <dl className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <dl className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Tile
           icon={Database}
           label="PGlite sandbox"
@@ -203,7 +200,7 @@ export function LiveHealthPanel() {
               : pg.status === "ok"
                 ? `Worker boot + select version(): ${pg.initMs?.toLocaleString("en-US") ?? "?"} ms${pg.checkedAt ? ` · probed ${new Date(pg.checkedAt).toLocaleTimeString("en-GB")}` : ""}`
                 : pg.status === "busy"
-                  ? "Every sandbox slot is running an audit; the probe waits for a free one."
+                  ? "Every sandbox is running a check; the probe waits for a free one."
                   : (pg.error ?? "The sandbox did not start.")
           }
         />
@@ -212,7 +209,7 @@ export function LiveHealthPanel() {
           label="SQL parser"
           tone={!data ? "neutral" : data.parser.status === "ok" ? "ok" : "bad"}
           value={!data ? "…" : data.parser.status === "ok" ? "libpg-query ready" : "Parser error"}
-          detail={!data ? "PostgreSQL's own grammar, used by the lock auditor." : data.parser.status === "ok" ? `Parse check ${data.parser.ms} ms` : (data.parser.error ?? "")}
+          detail={!data ? "PostgreSQL's own grammar, used to refuse anything that is not an access rule." : data.parser.status === "ok" ? `Parse check ${data.parser.ms} ms` : (data.parser.error ?? "")}
         />
         <Tile
           icon={Cpu}
@@ -222,39 +219,32 @@ export function LiveHealthPanel() {
             !data
               ? "…"
               : data.llm.mode === "off"
-                ? "Deterministic engine (forced)"
+                ? "Rule engine only"
                 : data.llm.active
                   ? configured.map((p) => PROVIDER_NAMES[p]).join(" + ")
-                  : "Deterministic engine"
+                  : "Rule engine only"
           }
           detail={
             !data || !providers
-              ? "Gemini, OpenAI and Anthropic share the agents and back each other up; deterministic engine last."
+              ? "The providers stand in for each other, and the rule engine stands in for all of them."
               : data.llm.active
-                ? `${leadSummary || `${configured.length} provider${configured.length === 1 ? "" : "s"} configured`} · the others back each one up · deterministic engine last${restingSummary ? ` · ${restingSummary}` : ""}`
-                : `No server API key configured: every agent uses the deterministic engine${data.llm.byok ? "; a BYOK key enables Gemini, OpenAI, Anthropic or DeepSeek per audit" : ""}.`
+                ? `${leadSummary || `${configured.length} provider${configured.length === 1 ? "" : "s"} configured`} · the others stand in${restingSummary ? ` · ${restingSummary}` : ""}`
+                : "No model is configured, so the rule engine judges and repairs."
           }
         />
         <Tile
           icon={Layers}
-          label="Audit queue"
+          label="Queue"
           tone={!data ? "neutral" : data.queue.queued > 0 ? "amber" : "ok"}
           value={!data ? "…" : `${data.queue.active}/${data.queue.maxConcurrent} running · ${data.queue.queued} queued`}
           detail={
             !data
               ? "Concurrent sandboxes are capped; the rest wait in a bounded queue."
-              : `Queue holds up to ${data.queue.maxQueued} · reports in ${data.store.kind} · ${data.node} · up ${Math.floor(data.uptimeSec / 60)} min`
+              : `Up to ${data.queue.maxQueued} can wait · ${data.node} · up ${Math.floor(data.uptimeSec / 60)} min`
           }
         />
       </dl>
 
-      {data ? (
-        <p className="mt-4 text-xs leading-relaxed text-fg-subtle">
-          Limits in force: {data.limits.auditsPerHourPerIp} audits per IP per hour ({data.limits.byokAuditsPerHourPerIp} with your own key) · ≤
-          {data.limits.maxWorkloadQueries} workload queries · ≤{data.limits.maxIterations} iterations · write budget +
-          {data.limits.writeBudgetPct}% · audit timeout {data.limits.auditTimeoutSec} s
-        </p>
-      ) : null}
     </section>
   );
 }

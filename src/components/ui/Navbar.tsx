@@ -6,13 +6,13 @@ import { usePathname } from "next/navigation";
 import { ArrowRight, Menu, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
-import { SchemaPilotMark } from "./SchemaPilotMark";
+import { BRAND } from "@/lib/brand";
+import { BrandMark } from "./BrandMark";
 
 const NAV_LINKS = [
-  { href: "/playground", label: "Playground" },
-  { href: "/scenarios", label: "Scenarios" },
-  { href: "/architecture", label: "Architecture" },
-  { href: "/reports/rpt-flash-sale-01", label: "Proof report" },
+  { href: "/examples", label: "Examples" },
+  { href: "/architecture", label: "How it works" },
+  { href: "/reports/clinic-bookings", label: "Sample report" },
 ];
 
 function isActive(pathname: string, href: string) {
@@ -44,11 +44,11 @@ export function Navbar() {
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
         <Link
           href="/"
-          aria-label="SchemaPilot home"
+          aria-label={`${BRAND.name} home`}
           className="flex shrink-0 items-center gap-2 rounded-md text-fg"
         >
-          <SchemaPilotMark className="h-6 w-6" />
-          <span className="text-[15px] font-semibold tracking-[-0.01em]">SchemaPilot</span>
+          <BrandMark className="h-6 w-6" />
+          <span className="text-[15px] font-semibold tracking-[-0.01em]">{BRAND.name}</span>
         </Link>
 
         <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
@@ -74,10 +74,10 @@ export function Navbar() {
         <div className="hidden items-center gap-2.5 md:flex">
           <ThemeToggle />
           <Link
-            href="/playground"
+            href="/check"
             className="primary-cta hidden h-9 items-center whitespace-nowrap px-3.5 text-[13px] leading-none lg:inline-flex"
           >
-            Launch sandbox
+            Check a project
           </Link>
         </div>
 
@@ -131,11 +131,11 @@ export function Navbar() {
             })}
           </nav>
           <Link
-            href="/playground"
+            href="/check"
             onClick={() => setOpenOn(null)}
             className="primary-cta mt-4 flex min-h-11 items-center justify-center px-4 py-2.5 text-sm"
           >
-            Launch sandbox
+            Check a project
           </Link>
         </div>
       )}

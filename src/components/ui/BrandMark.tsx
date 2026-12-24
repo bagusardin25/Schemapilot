@@ -1,8 +1,8 @@
 /**
- * Brand mark: a verified plane resting on the schema beneath it.
+ * Brand mark: one row lifted off the table beneath it.
  * Monochrome — it inherits the surrounding text colour.
  */
-export function SchemaPilotMark({ className = "h-7 w-7" }: { className?: string }) {
+export function BrandMark({ className = "h-7 w-7" }: { className?: string }) {
   return (
     <svg
       viewBox="6 5.75 24 24"
