@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { MockLanguageModelV4 } from "ai/test";
 import { z } from "zod";
 import { agentCall } from "../src/server/agents/common";
-import { fillPlaceholders } from "../src/server/agents/synthesizer";
 import {
   coolingDown,
   detectByokProvider,
@@ -311,16 +310,6 @@ test("an account without credit is rested, so the next audits do not call it aga
     assert.deepEqual(coolingDown().map((r) => r.target), ["anthropic"]);
   }
   resetCooldowns();
-});
-
-test("the synthesizer may name SQL types and versions but not invent measurements", () => {
-  const values = { SPEEDUP: "16.2x" };
-  assert.equal(
-    fillPlaceholders("Gate 3 measured {{SPEEDUP}} after amount became NUMERIC(18,2) on PostgreSQL 16 with lock_timeout = '2s'.", values),
-    "Gate 3 measured 16.2x after amount became NUMERIC(18,2) on PostgreSQL 16 with lock_timeout = '2s'."
-  );
-  assert.deepEqual(fillPlaceholders("The read is 40 times faster.", values), { error: 'contains a number written by the model ("40")' });
-  assert.deepEqual(fillPlaceholders("It took {{MINUTES}}.", values), { error: "unknown placeholder(s): MINUTES" });
 });
 
 test("a schema error mentioning lock_timeout does not trip a provider cooldown", async () => {

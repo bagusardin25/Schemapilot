@@ -72,15 +72,15 @@ class SlidingWindowLimiter {
   }
 }
 
-const g = globalThis as unknown as { __schemapilotLimiters?: Map<string, SlidingWindowLimiter> };
+const g = globalThis as unknown as { __trespassLimiters?: Map<string, SlidingWindowLimiter> };
 
 /** A named limiter with a fixed window (all hourly limits share the default window). */
 export function limiter(name: string, windowMs = 60 * 60_000): SlidingWindowLimiter {
-  g.__schemapilotLimiters ??= new Map();
-  let l = g.__schemapilotLimiters.get(name);
+  g.__trespassLimiters ??= new Map();
+  let l = g.__trespassLimiters.get(name);
   if (!l) {
     l = new SlidingWindowLimiter(windowMs);
-    g.__schemapilotLimiters.set(name, l);
+    g.__trespassLimiters.set(name, l);
   }
   return l;
 }

@@ -10,7 +10,7 @@ import { config } from "@/server/config";
 import { GitHubImportError } from "@/server/github";
 import { apiError, clientIp, rateLimitHeaders, readJson } from "@/server/http";
 import { createLlmContext, redact } from "@/server/llm/providers";
-import { registry, type Queued } from "@/server/orchestrator/registry";
+import { sandboxQueue, type Queued } from "@/server/queue";
 import { limiter } from "@/server/rate-limit";
 import { openEventStream, SSE_HEADERS } from "@/server/sse";
 
@@ -71,7 +71,7 @@ export async function POST(req: Request) {
   if (!decision.ok) {
     return apiError(429, "rate_limited", `Limit reached: ${config.checksPerHour} checks per hour. Try again in ${Math.ceil(decision.retryAfterSec / 60)} min.`, { retryAfterSec: decision.retryAfterSec }, { "Retry-After": String(decision.retryAfterSec), ...rateLimitHeaders(decision) });
   }
-  const { queue } = registry();
+  const queue = sandboxQueue();
   if (!queue.hasRoom()) {
     checks.refund(ip);
     return apiError(503, "sandboxes_busy", "Every sandbox is busy right now. Try again in a minute.", {}, { "Retry-After": "30" });

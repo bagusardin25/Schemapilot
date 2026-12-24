@@ -22,15 +22,14 @@ interface HealthSnapshot {
     active: boolean;
     providers: Record<ProviderId, { configured: boolean; fast: string; reasoning: string; leads: string[] }>;
     byok: boolean;
-    /** Providers or models the server's keys failed on hard and audits are skipping for now. */
+    /** Providers or models the server's keys failed on hard and checks are skipping for now. */
     resting?: { target: string; why: string; retryInSec: number }[];
   };
   queue: { active: number; queued: number; maxConcurrent: number; maxQueued: number };
   limits: {
     checksPerHourPerIp: number;
-    auditsPerHourPerIp: number;
-    maxIterations: number;
-    auditTimeoutSec: number;
+    aiChecksPerHourPerIp: number;
+    checkTimeoutSec: number;
   };
 }
 
@@ -84,7 +83,7 @@ function Tile({
 /**
  * Live status of this deployment, read from GET /api/health: the PGlite sandbox probe (a real
  * worker-thread boot + `select version()`), the SQL parser, which LLM providers are configured,
- * the audit queue and the limits in force. Polls while the tab is visible; "Re-probe" boots a
+ * the queue and the limits in force. Polls while the tab is visible; "Re-probe" boots a
  * fresh sandbox (the server allows that at most every 30 s).
  */
 export function LiveHealthPanel() {
@@ -138,10 +137,10 @@ export function LiveHealthPanel() {
   const pg = data?.pglite;
   const providers = data?.llm.providers;
   const configured = providers ? PROVIDER_IDS.filter((p) => providers[p]?.configured) : [];
-  /** "Gemini leads profiler, optimizer" for each configured provider that leads an agent. */
+  /** "Anthropic leads the cartographer" for each configured provider that leads an agent. */
   const leadSummary = providers
     ? configured
-        .map((p) => ({ p, leads: providers[p].leads.filter((a) => a === "cartographer" || a === "repairer") }))
+        .map((p) => ({ p, leads: providers[p].leads }))
         .filter((x) => x.leads.length)
         .map((x) => `${PROVIDER_NAMES[x.p]} leads the ${x.leads.join(" and the ")}`)
         .join(" · ")

@@ -5,7 +5,7 @@ import type { CheckStreamEvent } from "../src/lib/checks";
 // Read when the server's configuration loads, so the route is imported only after this.
 process.env.SP_LLM_MODE = "off";
 const route = () => import("../src/app/api/checks/route");
-const queue = async () => (await import("../src/server/orchestrator/registry")).registry().queue;
+const queue = async () => (await import("../src/server/queue")).sandboxQueue();
 
 const post = async (body: unknown, signal?: AbortSignal) =>
   (await route()).POST(new Request("http://localhost/api/checks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }));

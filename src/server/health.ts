@@ -1,9 +1,8 @@
 import { config } from "./config";
 import { configuredProviders, coolingDown, parseRouting, PROVIDER_RING, redact, type ProviderName } from "./llm/providers";
-import { registry } from "./orchestrator/registry";
+import { sandboxQueue } from "./queue";
 import { Sandbox, sandboxStats } from "./sandbox/client";
 import { splitStatements } from "./sql/parser";
-import { reportStore } from "./store";
 
 /**
  * Health snapshot for GET /api/health and the /architecture status widget. The PGlite check
@@ -23,15 +22,15 @@ const FRESH_MS = 10 * 60_000;
 /** Even `?deep=1` cannot boot sandboxes more often than this. */
 const MIN_INTERVAL_MS = 30_000;
 
-const g = globalThis as unknown as { __schemapilotHealth?: { last?: PgliteProbe; at?: number; inflight?: Promise<PgliteProbe> } };
+const g = globalThis as unknown as { __trespassHealth?: { last?: PgliteProbe; at?: number; inflight?: Promise<PgliteProbe> } };
 
 export async function probePglite(force = false): Promise<PgliteProbe> {
-  const st = (g.__schemapilotHealth ??= {});
+  const st = (g.__trespassHealth ??= {});
   if (st.inflight) return st.inflight;
   const age = st.at ? Date.now() - st.at : Infinity;
   if (st.last && (age < MIN_INTERVAL_MS || (!force && age < FRESH_MS))) return st.last;
-  // Never add a sandbox while audits already use every slot.
-  if (registry().queue.active >= config.maxConcurrentAudits) return st.last ?? { status: "busy" };
+  // Never add a sandbox while checks already use every slot.
+  if (sandboxQueue().active >= config.maxConcurrentAudits) return st.last ?? { status: "busy" };
 
   st.inflight = (async (): Promise<PgliteProbe> => {
     const t0 = performance.now();
@@ -72,11 +71,10 @@ async function probeParser(): Promise<{ status: "ok" | "error"; ms: number; erro
 
 export async function healthSnapshot(opts: { deep?: boolean } = {}) {
   const [pglite, parser] = await Promise.all([probePglite(opts.deep), probeParser()]);
-  const { queue } = registry();
+  const queue = sandboxQueue();
   const llm = config.llm;
   const configured = configuredProviders();
   const routing = parseRouting(llm.routing);
-  const store = reportStore();
   const ok = pglite.status !== "error" && parser.status === "ok";
   return {
     ok,
@@ -106,21 +104,15 @@ export async function healthSnapshot(opts: { deep?: boolean } = {}) {
       ring: PROVIDER_RING,
       byok: llm.mode !== "off",
       deterministicFallback: true,
-      /** Providers or models the server's keys recently failed on hard; audits skip them until `retryInSec` is up. */
+      /** Providers or models the server's keys recently failed on hard; checks skip them until `retryInSec` is up. */
       resting: coolingDown().map((c) => ({ ...c, why: redact(c.why) })),
     },
-    store: { kind: store.kind },
     queue: { active: queue.active, queued: queue.queued, maxConcurrent: config.maxConcurrentAudits, maxQueued: config.maxQueuedAudits },
     sandboxes: { ...sandboxStats },
     limits: {
       checksPerHourPerIp: config.checksPerHour,
-      auditsPerHourPerIp: config.rateLimitPerHour,
-      byokAuditsPerHourPerIp: config.byokRateLimitPerHour,
-      maxInputBytes: config.maxInputBytes,
-      maxWorkloadQueries: config.maxWorkloadQueries,
-      maxIterations: config.maxIterations,
-      writeBudgetPct: config.gates.writeBudgetPct,
-      auditTimeoutSec: Math.round(config.auditTimeoutMs / 1000),
+      aiChecksPerHourPerIp: config.rateLimitPerHour,
+      checkTimeoutSec: Math.round(config.auditTimeoutMs / 1000),
     },
   };
 }
