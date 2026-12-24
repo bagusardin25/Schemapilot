@@ -26,7 +26,7 @@ import { config } from "../config";
 
 export type Tier = "fast" | "reasoning";
 export type ProviderName = "google" | "openai" | "anthropic" | "deepseek";
-export type AgentRole = "profiler" | "seeder" | "lock_auditor" | "optimizer" | "synthesizer";
+export type AgentRole = "profiler" | "seeder" | "lock_auditor" | "optimizer" | "synthesizer" | "cartographer" | "repairer";
 
 /** The order providers hand work to each other in. */
 export const PROVIDER_RING: readonly ProviderName[] = ["google", "openai", "anthropic", "deepseek"];
@@ -45,6 +45,8 @@ const DEFAULT_ROUTING: Record<AgentRole, ProviderName> = {
   lock_auditor: "openai",
   optimizer: "openai",
   synthesizer: "anthropic",
+  cartographer: "anthropic",
+  repairer: "openai",
 };
 
 const PROVIDER_ALIASES: Record<string, ProviderName> = { google: "google", gemini: "google", openai: "openai", gpt: "openai", anthropic: "anthropic", claude: "anthropic", deepseek: "deepseek" };
