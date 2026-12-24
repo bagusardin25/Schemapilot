@@ -29,6 +29,8 @@ export interface PolicyInfo {
   permissive: boolean;
   using: string | null;
   check: string | null;
+  /** Bodies of the project's own functions that the rule calls. */
+  consults?: string;
 }
 
 export interface RoleGrants {
@@ -75,8 +77,8 @@ export interface AccessCatalog {
   memberTables: string[];
   /** Tables whose rows make somebody an administrator or a member of staff. */
   powerTables: string[];
-  /** Bodies of the project's functions and rules, to see what a role column is used for. */
-  logic: string;
+  /** Bodies of the project's functions and rules, one each, to see what a role column is used for. */
+  logic: string[];
 }
 
 export type IntentClass = "personal" | "shared" | "public" | "inbox" | "internal";
@@ -99,6 +101,23 @@ export interface TableIntent {
 /** signup: can anybody create an account? purpose: is this meant to be public? */
 export type Question = "signup" | "purpose";
 
+/** The developer about an open door: a mistake to close, or open on purpose. */
+export type Answer = "close" | "keep";
+/** Keyed by finding id, for example "notes:leak". */
+export type Answers = Readonly<Record<string, Answer>>;
+
+/** What is known besides the database when open doors are judged. */
+export interface Judging {
+  /**
+   * Tables whose access rules could not be rebuilt completely: what was seen there may be the
+   * sandbox's doing, so it is never reported as certain.
+   */
+  uncertain?: ReadonlySet<string>;
+  /** The answer to "can anybody create an account?". Unknown when absent. */
+  openSignup?: boolean;
+  answers?: Answers;
+}
+
 export interface Probe {
   id: string;
   actor: Actor;
@@ -112,6 +131,8 @@ export interface Probe {
   join?: boolean;
   /** Counted as the superuser before and after the attempt: did it really have the effect? */
   check?: string;
+  /** The row it is about, as something to select from, to ask each rule on its own about it. */
+  subject?: string;
   sql: string;
   /** The same request written the way a person would, for the report. */
   shown: string;
@@ -124,6 +145,8 @@ export interface ProbeResult extends Probe {
   error?: string;
   /** The rows a read returned (synthetic data). */
   sample?: Record<string, unknown>[];
+  /** Names of the rules that let a visitor or a stranger through. */
+  through?: string[];
 }
 
 /** A rule that crashes instead of answering, so nobody can use the tables behind it. */
@@ -158,7 +181,8 @@ export interface Finding {
 
 /** The break-in behind a finding, and the database's answer before and after the fix. */
 export interface BreakIn {
-  actor: "visitor" | "stranger";
+  /** teammate: an ordinary member who gives themselves more say in the team. */
+  actor: "visitor" | "stranger" | "teammate";
   op: Op;
   sql: string;
   before: { rows: number; row: Record<string, unknown> | null };

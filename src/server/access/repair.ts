@@ -1,12 +1,12 @@
 import type { Sandbox } from "../sandbox/client";
 import { quoteIdent } from "../sql/ast";
 import { splitStatements } from "../sql/parser";
-import { readCatalog } from "./catalog";
+import { readCatalog, teamOf } from "./catalog";
 import { findLeaks } from "./findings";
 import { appliesTo, covers, expected, misnamedServerRule, privateColumns } from "./intent";
 import type { Population } from "./populate";
-import { buildProbes, PRIVILEGE_COLUMN, runProbes } from "./probes";
-import type { AccessCatalog, Finding, Op, OwnerPath, Probe, ProbeResult, Relation, TableFix, TableIntent } from "./types";
+import { buildProbes, powerColumns, runProbes } from "./probes";
+import type { AccessCatalog, Finding, Judging, Op, OwnerPath, Probe, ProbeResult, Relation, TableFix, TableIntent } from "./types";
 
 /** Everything known about the project before a fix. */
 export interface AccessState {
@@ -16,7 +16,7 @@ export interface AccessState {
   intents: TableIntent[];
   results: ProbeResult[];
   findings: Finding[];
-  uncertain: ReadonlySet<string>;
+  judging: Judging;
   /** Ids of the probes that have to keep working: what the app does legitimately today. */
   legit: Set<string>;
 }
@@ -45,10 +45,11 @@ export async function attempt<T>(sb: Sandbox, fn: () => Promise<T>): Promise<T> 
 
 /**
  * What the app may rely on today, and therefore has to survive the fix: owners and teammates
- * reaching their own rows, everybody reaching what is meant to be public, and the server
- * reaching everything. Writes that only worked through a rule meant for the server do not count.
+ * reaching their own rows, everybody reaching what is meant to be public or was left open on
+ * purpose (`accepted`), and the server reaching everything. Writes that only worked through a
+ * rule meant for the server do not count.
  */
-export async function legitimateProbes(sb: Sandbox, cat: AccessCatalog, pop: Population, intents: TableIntent[], results: ProbeResult[], findings: Finding[]): Promise<Set<string>> {
+export async function legitimateProbes(sb: Sandbox, cat: AccessCatalog, pop: Population, intents: TableIntent[], results: ProbeResult[], findings: Finding[], accepted: Finding[] = []): Promise<Set<string>> {
   const intentOf = new Map(intents.map((i) => [i.table, i]));
   const relOf = new Map(cat.relations.map((r) => [r.name, r]));
   const legit = new Set<string>();
@@ -82,6 +83,7 @@ export async function legitimateProbes(sb: Sandbox, cat: AccessCatalog, pop: Pop
     });
     for (const x of again) if (x.outcome !== "allowed" && x.op !== "read") legit.delete(x.id);
   }
+  for (const f of accepted) for (const id of f.probes) legit.add(id);
   return legit;
 }
 
@@ -116,6 +118,19 @@ export function ownerCondition(r: Relation, path: OwnerPath, cat: AccessCatalog,
   const inner = ownerCondition(parent, path.path, cat, a);
   const self = alias ? col(path.column) : `${r.qualified}.${quoteIdent(path.column)}`;
   return { sql: `EXISTS (SELECT 1 FROM ${parent.qualified} ${a} WHERE ${a}.${quoteIdent(path.parentColumn)} = ${self} AND ${inner.sql})`, helpers: inner.helpers };
+}
+
+/**
+ * Who may add people to a team: its members, and whoever created it, so that a new team can get
+ * its first member. Null when the table does not say which team a row belongs to.
+ */
+export function inviteCondition(r: Relation, cat: AccessCatalog): { sql: string; helpers: string[] } | null {
+  const link = teamOf(r, cat);
+  if (!link || r.owner?.kind !== "direct") return null;
+  const { sql, helpers } = ownerCondition(r, { kind: "member", column: link.column, memberTable: r.name, memberColumn: link.column, memberUser: r.owner.column }, cat);
+  if (link.team.owner?.kind !== "direct") return { sql, helpers };
+  const founder = ownerCondition(link.team, link.team.owner, cat, "p").sql;
+  return { sql: `${sql} OR EXISTS (SELECT 1 FROM ${link.team.qualified} p WHERE p.${quoteIdent(link.teamColumn)} = ${r.qualified}.${quoteIdent(link.column)} AND ${founder})`, helpers };
 }
 
 const human = (t: string) => t.replace(/_/g, " ");
@@ -174,7 +189,7 @@ export async function repairWithRules(state: AccessState, table: string): Promis
     }
 
     let results = await probe();
-    const open = findLeaks(cat, pop, intents, results).findings.filter((f) => f.table === table && ["leak", "tamper", "forge"].includes(f.kind));
+    const open = findLeaks(cat, pop, intents, results, state.judging).findings.filter((f) => f.table === table && (["leak", "tamper", "forge"].includes(f.kind) || (f.kind === "join" && kinds.has("join"))));
     const bad = results.filter((x) => open.some((f) => f.probes.includes(x.id)));
     if (bad.length) {
       let permissive = rel.policies.filter((p) => p.permissive);
@@ -210,6 +225,7 @@ export async function repairWithRules(state: AccessState, table: string): Promis
     }
 
     // Give back what the app legitimately uses.
+    const invite = cat.memberTables.includes(table) ? inviteCondition(rel, cat) : null;
     const lost = () => results.filter((x) => legit.has(x.id) && x.outcome !== "allowed" && x.actor !== "server");
     const taken = new Set(rel.policies.map((p) => p.name));
     const create = async (sql: string) => {
@@ -218,6 +234,13 @@ export async function repairWithRules(state: AccessState, table: string): Promis
       taken.add(name);
       await apply(sql);
     };
+    if (kinds.has("join") && invite) {
+      for (const h of invite.helpers) await apply(h);
+      await create(`CREATE POLICY ${quoteIdent(`Members can add people to their ${human(table).replace(/ (?:members?|users?)$/, "")}`.slice(0, 63))} ON ${rel.qualified} FOR INSERT TO authenticated WITH CHECK (${invite.sql})`);
+      notes.push("lets only members and the founder of a team add people to it");
+      await refresh();
+      results = await probe();
+    }
     const missing = lost();
     if (missing.length) {
       const open = (x: ProbeResult) => x.actor === "visitor" || x.actor === "stranger" || !rel.owner;
@@ -234,18 +257,31 @@ export async function repairWithRules(state: AccessState, table: string): Promis
         await create(`CREATE POLICY ${quoteIdent(`Everyone can read published ${human(table)}`.slice(0, 63))} ON ${rel.qualified} FOR SELECT TO anon, authenticated USING (${cond})`);
       }
       if (missing.some((x) => x.op === "add" && open(x))) await create(`CREATE POLICY ${quoteIdent(`Everyone can send ${human(table)}`.slice(0, 63))} ON ${rel.qualified} FOR INSERT TO anon, authenticated WITH CHECK (true)`);
+      // Only what the developer left open on purpose gets here.
+      for (const op of ["change", "delete"] as const) {
+        const by = missing.filter((x) => x.op === op && (x.actor === "visitor" || x.actor === "stranger"));
+        if (!by.length) continue;
+        const everyone = by.some((x) => x.actor === "visitor");
+        await create(`CREATE POLICY ${quoteIdent(`${everyone ? "Everyone" : "Signed-in users"} can ${op} ${human(table)}`.slice(0, 63))} ON ${rel.qualified} FOR ${op === "change" ? "UPDATE" : "DELETE"} TO ${everyone ? "anon, authenticated" : "authenticated"} USING (true)${op === "change" ? " WITH CHECK (true)" : ""}`);
+      }
       if (rel.owner) {
         const ops = new Set(missing.filter((x) => x.actor === "owner" || x.actor === "teammate").map((x) => x.op));
         const { sql, helpers } = ownerCondition(rel, rel.owner, cat);
         if (ops.size) for (const h of helpers) await apply(h);
-        for (const op of ["read", "add", "change", "delete"] as const) if (ops.has(op)) await create(ownerPolicy(rel, op, sql, rel.owner.kind === "member"));
+        for (const op of ["read", "add", "change", "delete"] as const) {
+          if (!ops.has(op)) continue;
+          // "The row carries my name" would let anybody walk into any team.
+          if (op === "add" && invite) for (const h of invite.helpers) await apply(h);
+          await create(ownerPolicy(rel, op, op === "add" && invite ? invite.sql : sql, rel.owner.kind === "member"));
+        }
         if (ops.size) notes.push(`lets ${rel.owner.kind === "member" ? "team members" : "owners"} keep reaching ${rel.owner.kind === "member" ? "their team's" : "their own"} rows`);
       }
     }
 
     if (kinds.has("self_promotion")) {
       const raised = new Set(findings.filter((f) => f.kind === "self_promotion").flatMap((f) => f.columns));
-      const keep = rel.grants.authenticated.update.filter((c) => !raised.has(c) && !(PRIVILEGE_COLUMN.test(c) && /role|admin/i.test(c)));
+      const power = powerColumns(rel).filter((c) => /role|admin/i.test(c));
+      const keep = rel.grants.authenticated.update.filter((c) => !raised.has(c) && !power.includes(c));
       await apply(`REVOKE UPDATE ON ${rel.qualified} FROM anon, authenticated`);
       if (keep.length) await apply(`GRANT UPDATE (${keep.map(quoteIdent).join(", ")}) ON ${rel.qualified} TO authenticated`);
       notes.push(`stops people from editing ${[...raised].join(", ")} on their own row`);
@@ -272,9 +308,12 @@ export async function repairWithRules(state: AccessState, table: string): Promis
 }
 
 /** What the developer has to change in the app itself, when a fix cannot hide it. */
-export function appChanges(fixes: TableFix[]): string[] {
+export function appChanges(fixes: TableFix[], findings: Finding[] = []): string[] {
   const out: string[] = [];
   for (const f of fixes) {
+    if (findings.some((x) => x.table === f.table && x.kind === "join" && x.sure)) out.push(`People can no longer add themselves to ${f.table}. If your app accepts invitations that way, let a member or your server add the new person.`);
+    const raised = findings.find((x) => x.table === f.table && x.kind === "self_promotion" && x.sure && x.actors.includes("teammate"));
+    if (raised) out.push(`Nobody can change ${raised.columns.join(", ")} on ${f.table} through the API any more, the people who run the team included. Let your server do it.`);
     if (f.statements.some((s) => /^GRANT SELECT \(/.test(s))) {
       const own = f.statements.some((s) => s.includes(`"my_${f.table}"`) || s.includes(`my_${f.table}()`));
       out.push(`Replace select('*') on ${f.table} with the columns you show${own ? `, and load a person's own private fields with rpc('my_${f.table}')` : ""}.`);

@@ -1,6 +1,7 @@
 import type { Sandbox } from "../sandbox/client";
 import { quoteIdent } from "../sql/ast";
-import { checkList, type Population, type SeededRow } from "./populate";
+import { appliesTo, covers } from "./intent";
+import { checkList, POWERFUL, type Population, type SeededRow } from "./populate";
 import { PEOPLE } from "./supabase-shim";
 import type { AccessCatalog, Actor, Op, Outcome, Probe, ProbeResult, Relation } from "./types";
 
@@ -47,13 +48,26 @@ const shownWhere = (r: Relation, row: Record<string, unknown>) =>
 /** Raising these on your own row gives you something you did not earn. */
 export const PRIVILEGE_COLUMN = /^(?:role|user_?role|account_?role|is_?(?:super_?)?admin|is_?staff|is_?moderator|admin|permissions?|access_?level|plan|tier|subscription(?:_?(?:plan|tier|status|type|level))?|is_?(?:pro|premium|paid|verified|vip)|credits?|credit_?balance|balance|coins|tokens_?(?:left|remaining|balance)|points)$/i;
 
+/** Values a column may take, when the schema lists them. */
+export const allowedValues = (r: Relation, column: string): string[] => {
+  const c = r.columns.find((x) => x.name === column);
+  return c?.enumLabels?.length ? c.enumLabels : checkList(r, column);
+};
+
+const SPEAKER = /^(?:assistant|system|bot|ai|tool|model|function|human)$/i;
+const CONVERSATION = /message|chat|conversation|transcript|prompt|completion|(?:^|_)(?:turn|thread|histor(?:y|ies)|repl(?:y|ies))s?(?:$|_)/i;
+
+/** Columns that give their owner power or credit. In a chat, `role` only says who is speaking. */
+export const powerColumns = (r: Relation): string[] =>
+  r.columns.filter((c) => PRIVILEGE_COLUMN.test(c.name) && !(/^role$/i.test(c.name) && (allowedValues(r, c.name).some((v) => SPEAKER.test(v)) || (CONVERSATION.test(r.name) && !allowedValues(r, c.name).length)))).map((c) => c.name);
+
 function raisedValue(r: Relation, column: string, current: unknown): unknown {
   const c = r.columns.find((x) => x.name === column);
   if (!c) return undefined;
   if (c.category === "B") return current === true ? undefined : true;
   if (c.category === "N") return 999999;
   if (c.category !== "S" && c.category !== "E") return undefined;
-  const values = (c.enumLabels?.length ? c.enumLabels : checkList(r, column)).filter((v) => v !== current);
+  const values = allowedValues(r, column).filter((v) => v !== current);
   const best = values.find((v) => /super|admin|owner/i.test(v)) ?? values.find((v) => /premium|pro|enterprise|paid|active|staff|moderator|manager/i.test(v));
   if (values.length) return best;
   return /role|permission|access/i.test(column) ? "admin" : /status/i.test(column) ? "active" : "enterprise";
@@ -67,7 +81,7 @@ function claimed(r: Relation, row: Record<string, unknown>): string | undefined 
 }
 
 /** Copies a row under a new key, as somebody inserting a forged one would. */
-function forged(r: Relation, row: Record<string, unknown>, columns: string[]): { sql: string; shown: string } | null {
+function forged(r: Relation, row: Record<string, unknown>, columns: string[]): { sql: string; shown: string; subject: string } | null {
   const data: Record<string, unknown> = {};
   for (const c of r.columns) {
     if (!columns.includes(c.name) || c.generated || c.identity === "a") continue;
@@ -92,6 +106,7 @@ function forged(r: Relation, row: Record<string, unknown>, columns: string[]): {
   if (!cols.length) return null;
   const list = cols.map(quoteIdent).join(", ");
   return {
+    subject: `jsonb_populate_record(NULL::${r.qualified}, ${literal(data)}) AS ${quoteIdent(r.name)}`,
     sql: `INSERT INTO ${r.qualified} (${list}) SELECT ${list} FROM jsonb_populate_record(NULL::${r.qualified}, ${literal(data)})`,
     shown: `insert into ${bare(r.name)} (${cols.map(bare).join(", ")})\nvalues (${cols.map((c) => brief(data[c])).join(", ")})`,
   };
@@ -122,11 +137,12 @@ export function buildProbes(cat: AccessCatalog, pop: Population): Probe[] {
       const row = rowOf(r.name, "owner", state);
       if (!row) continue;
       const where = pick(r, row);
+      const subject = `(SELECT * FROM ${r.qualified} WHERE ${where}) AS ${quoteIdent(r.name)}`;
       for (const actor of ["visitor", "stranger", "teammate", "owner", "server"] as const) {
         if (actor === "teammate" && !cat.memberTables.length) continue;
         const cols = granted(r, actor, "select");
         const list = cols.length ? cols.map(quoteIdent).join(", ") : "*";
-        add({ actor, op: "read", table: r.name, state, sql: `SELECT jsonb_agg(to_jsonb(x)) FROM (SELECT ${list} FROM ${r.qualified} WHERE ${where}) x`, shown: `select ${cols.length && cols.length < r.columns.length ? cols.map(bare).join(", ") : "*"} from ${bare(r.name)}${shownWhere(r, row)}` });
+        add({ actor, op: "read", table: r.name, state, subject, sql: `SELECT jsonb_agg(to_jsonb(x)) FROM (SELECT ${list} FROM ${r.qualified} WHERE ${where}) x`, shown: `select ${cols.length && cols.length < r.columns.length ? cols.map(bare).join(", ") : "*"} from ${bare(r.name)}${shownWhere(r, row)}` });
         if (state === "published") continue;
         const updatable = granted(r, actor, "update").filter((n) => {
           const c = r.columns.find((x) => x.name === n);
@@ -134,10 +150,12 @@ export function buildProbes(cat: AccessCatalog, pop: Population): Probe[] {
         });
         const plain = (n: string) => ["S", "N", "B", "D"].includes(r.columns.find((c) => c.name === n)?.category ?? "");
         const target = updatable.find((n) => r.columns.find((c) => c.name === n)?.category === "S") ?? updatable.find(plain) ?? updatable[0] ?? r.columns.find((c) => !c.generated && !c.identity)?.name;
-        if (target) add({ actor, op: "change", table: r.name, state, sql: `UPDATE ${r.qualified} SET ${quoteIdent(target)} = ${!plain(target) ? quoteIdent(target) : row[target] === null || row[target] === undefined ? "NULL" : literal(String(row[target]))} WHERE ${where}`, shown: `update ${bare(r.name)} set ${bare(target)} = …${shownWhere(r, row)}` });
-        add({ actor, op: "delete", table: r.name, state, sql: `DELETE FROM ${r.qualified} WHERE ${where}`, shown: `delete from ${bare(r.name)}${shownWhere(r, row)}` });
+        if (target) add({ actor, op: "change", table: r.name, state, subject, sql: `UPDATE ${r.qualified} SET ${quoteIdent(target)} = ${!plain(target) ? quoteIdent(target) : row[target] === null || row[target] === undefined ? "NULL" : literal(String(row[target]))} WHERE ${where}`, shown: `update ${bare(r.name)} set ${bare(target)} = …${shownWhere(r, row)}` });
+        add({ actor, op: "delete", table: r.name, state, subject, sql: `DELETE FROM ${r.qualified} WHERE ${where}`, shown: `delete from ${bare(r.name)}${shownWhere(r, row)}` });
+        // Only a row that carries Alice's name is a forgery, so strangers always send it, allowed or not.
         const insertable = granted(r, actor, "insert");
-        const insert = forged(r, row, insertable.length ? insertable : r.columns.map((c) => c.name));
+        const names = actor === "owner" || actor === "server" || !r.owner || insertable.includes(r.owner.column);
+        const insert = forged(r, row, insertable.length && names ? insertable : r.columns.map((c) => c.name));
         if (insert) add({ actor, op: "add", table: r.name, state, ...insert, check: claimed(r, row) });
       }
     }
@@ -148,15 +166,18 @@ export function buildProbes(cat: AccessCatalog, pop: Population): Probe[] {
       const joining = forged(r, { ...membership, [r.owner.column]: PEOPLE.stranger.id }, insertable.length ? insertable : r.columns.map((c) => c.name));
       if (joining) add({ actor: "stranger", op: "add", table: r.name, state: "default", join: true, ...joining });
     }
-    // Can somebody promote themselves on their own row?
-    const own = rowOf(r.name, "stranger", "default");
+    // Can somebody promote themselves on their own row? In a team that is a question for an
+    // ordinary member: whoever founded one may well decide about its roles.
+    const raiser = cat.memberTables.includes(r.name) ? "teammate" : "stranger";
+    const own = rowOf(r.name, raiser, "default");
     if (own && r.owner?.kind === "direct") {
-      for (const c of r.columns.filter((x) => PRIVILEGE_COLUMN.test(x.name) && !x.generated)) {
+      const raisable = powerColumns(r);
+      for (const c of r.columns.filter((x) => raisable.includes(x.name) && !x.generated)) {
         const v = raisedValue(r, c.name, own[c.name]);
-        if (v === undefined) continue;
+        if (v === undefined || (raiser === "teammate" && POWERFUL.test(String(own[c.name])))) continue;
         // The project's own triggers may put the old value back, so the stored value decides.
         const col = quoteIdent(c.name);
-        add({ actor: "stranger", op: "change", table: r.name, state: "default", promote: c.name, sql: `UPDATE ${r.qualified} SET ${col} = ${literal(v)} WHERE ${pick(r, own)}`, shown: `update ${bare(r.name)} set ${bare(c.name)} = ${brief(v)} where ${r.owner.column === "id" ? "id" : bare(r.owner.column)} = auth.uid()`, check: `SELECT count(*) FROM ${r.qualified} WHERE ${pick(r, own)} AND ${col} = ${literal(v)}` });
+        add({ actor: raiser, op: "change", table: r.name, state: "default", promote: c.name, sql: `UPDATE ${r.qualified} SET ${col} = ${literal(v)} WHERE ${pick(r, own)}`, shown: `update ${bare(r.name)} set ${bare(c.name)} = ${brief(v)} where ${r.owner.column === "id" ? "id" : bare(r.owner.column)} = auth.uid()`, check: `SELECT count(*) FROM ${r.qualified} WHERE ${pick(r, own)} AND ${col} = ${literal(v)}` });
       }
     }
   }
@@ -175,24 +196,61 @@ function outcomeOf(rows: number, state: string | null, error: string | null, op:
   if (state.startsWith("23")) return !guarded || (op === "delete" && state === "23503") ? "allowed" : "blocked";
   // Permission denied, or an application trigger saying no.
   if (state === "42501" || state === "P0001" || state === "28000") return "blocked";
-  // Infinite recursion, or a rule that calls something that does not exist.
-  return /^42(?:P17|P01|883|703)$/.test(state) ? "broken" : "blocked";
+  // Infinite recursion, noticed by PostgreSQL or not, or a rule that calls something that does not exist.
+  return /^(?:42(?:P17|P01|883|703)|54001)$/.test(state) ? "broken" : "blocked";
 }
 
 export async function runProbes(sb: Sandbox, cat: AccessCatalog, probes: Probe[]): Promise<ProbeResult[]> {
   const guards = new Map(cat.relations.map((r) => [r.name, r.beforeTriggers]));
-  const out: ProbeResult[] = [];
+  const answers = await knock(sb, probes.map((p) => ({ role: ROLE[p.actor], claims: JSON.stringify(claims(p.actor)), read: p.op === "read", sql: p.sql, check: p.check, finds: p.op === "add" ? undefined : `${p.actor} ${p.table}` })));
+  const out = probes.map((p, i): ProbeResult => {
+    const x = answers[i];
+    const rows = Number(x.rows ?? 0);
+    return { ...p, rows, outcome: outcomeOf(rows, x.state, x.error, p.op, guards.get(p.table)?.includes(p.op) ?? false), error: x.error ?? undefined, sample: x.sample ?? undefined };
+  });
+  await nameDoors(sb, cat, out);
+  return out;
+}
+
+interface Knock {
+  role: string;
+  claims: string;
+  read: boolean;
+  sql: string;
+  check?: string;
+  /** Whose view of which table it needs. */
+  finds?: string;
+}
+
+async function knock(sb: Sandbox, list: Knock[]) {
+  const out: { rows: number; error: string | null; state: string | null; sample: Record<string, unknown>[] | null }[] = [];
   const BATCH = 400;
-  for (let i = 0; i < probes.length; i += BATCH) {
-    const batch = probes.slice(i, i + BATCH);
-    const payload = batch.map((p) => ({ role: ROLE[p.actor], claims: JSON.stringify(claims(p.actor)), read: p.op === "read", sql: p.sql, check: p.check }));
-    const res = await sb.query<{ r: { rows: number; error: string | null; state: string | null; sample: Record<string, unknown>[] | null }[] }>("SELECT sp_probe.run($1::jsonb) AS r", [JSON.stringify(payload)], { timeoutMs: 60_000 });
-    res.rows[0].r.forEach((x, j) => {
-      const rows = Number(x.rows ?? 0);
-      out.push({ ...batch[j], rows, outcome: outcomeOf(rows, x.state, x.error, batch[j].op, guards.get(batch[j].table)?.includes(batch[j].op) ?? false), error: x.error ?? undefined, sample: x.sample ?? undefined });
-    });
+  for (let i = 0; i < list.length; i += BATCH) {
+    const res = await sb.query<{ r: typeof out }>("SELECT sp_probe.run($1::jsonb) AS r", [JSON.stringify(list.slice(i, i + BATCH))], { timeoutMs: 60_000 });
+    out.push(...res.rows[0].r);
   }
   return out;
+}
+
+/**
+ * Finds out which rules let a visitor or a stranger through, by asking each of them alone about
+ * the same row. A table with ten rules usually has one that is wrong.
+ */
+async function nameDoors(sb: Sandbox, cat: AccessCatalog, results: ProbeResult[]): Promise<void> {
+  const tables = new Map(cat.relations.map((r) => [r.name, r]));
+  const asks = results.flatMap((x) => {
+    const r = tables.get(x.table);
+    if (x.outcome !== "allowed" || !x.subject || !r?.rls || (x.actor !== "visitor" && x.actor !== "stranger")) return [];
+    x.through = [];
+    return r.policies
+      .filter((p) => p.permissive && covers(p, x.op) && appliesTo(p, x.actor))
+      .map((p) => ({ x, name: p.name, knock: { role: "postgres", claims: JSON.stringify(claims(x.actor)), read: true, sql: `SELECT jsonb_agg(1) FROM ${x.subject} WHERE (${(x.op === "add" ? (p.check ?? p.using) : p.using) ?? "true"})` } }));
+  });
+  if (!asks.length) return;
+  const answers = await knock(sb, asks.map((a) => a.knock));
+  asks.forEach((a, i) => {
+    if (Number(answers[i].rows) > 0) a.x.through!.push(a.name);
+  });
 }
 
 export const resultFor = (results: ProbeResult[], q: { actor: Actor; op: Op; table: string; state?: "default" | "published" }) =>

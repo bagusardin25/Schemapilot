@@ -10,7 +10,7 @@ const DONE: Record<BreakIn["op"], [string, string]> = {
   delete: ["row was deleted", "rows were deleted"],
   add: ["row was added", "rows were added"],
 };
-export const ACTOR_LABEL: Record<BreakIn["actor"], string> = { visitor: "A visitor without an account", stranger: "Sam, another customer" };
+export const ACTOR_LABEL: Record<BreakIn["actor"], string> = { visitor: "A visitor without an account", stranger: "Sam, another customer", teammate: "Tess, an ordinary member of the team" };
 const SEVERITY_TONE = { critical: "tone-bad", high: "tone-amber", medium: "tone-neutral" } as const;
 
 /** Values first, keys last: the point is what a stranger gets to see. */

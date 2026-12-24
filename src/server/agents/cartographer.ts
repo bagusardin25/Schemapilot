@@ -48,6 +48,8 @@ function merge(rule: TableIntent, r: Relation, ai: z.infer<typeof Schema>["table
   // Only the developer knows who may sign up.
   if (rule.question === "signup") return { ...rule, sensitive, reason: cls === rule.class ? reason : rule.reason };
   if (cls === rule.class) return { ...rule, sensitive, reason, sure: rule.sure || ai.sure, question: rule.sure || ai.sure ? undefined : rule.question };
+  // Whether a private table is personal, shared or internal changes nothing for a stranger.
+  if (rule.sure && cls !== "public" && rule.class !== "public") return { ...rule, sensitive };
   if (rule.sure) return { ...rule, sensitive, sure: false, question: "purpose", reason: `${rule.reason} It could also be ${cls}: ${reason}` };
   return { table: r.name, class: cls, sensitive, reason, sure: ai.sure, question: ai.sure ? undefined : "purpose" };
 }

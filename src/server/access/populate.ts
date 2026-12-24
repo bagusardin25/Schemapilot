@@ -15,7 +15,8 @@ export type RowState = "default" | "published";
 
 export interface SeededRow {
   table: string;
-  world: World;
+  /** teammate: the membership row of an ordinary member of Alice's team. */
+  world: World | "teammate";
   state: RowState;
   data: Record<string, unknown>;
 }
@@ -34,7 +35,7 @@ const literal = (s: string) => `'${s.replace(/'/g, "''")}'`;
 /** What a new customer is, in the words projects use for it. */
 const ORDINARY = /user|member|customer|client|viewer|guest|patient|student|basic|free|buyer|reader|regular|normal|default|parent|citizen|player|public|follower|subscriber|seller|author|creator/i;
 const ROLE_COLUMN = /(?:^|_)role$/i;
-const POWERFUL = /admin|owner|super|staff|moderator|root|manager/i;
+export const POWERFUL = /admin|owner|super|staff|moderator|root|manager/i;
 const EMPTY_BY_DEFAULT = /(?:deleted|archived|revoked|banned|cancell?ed|blocked|suspended|rejected|failed|used|consumed|error|parent)(?:_?(?:at|on|by|id|reason|message))?$/i;
 
 /** Values a CHECK constraint lists for a column: CHECK (status = ANY (ARRAY['a'::text, …])). */
@@ -302,16 +303,23 @@ export async function populate(sb: Sandbox, cat: AccessCatalog): Promise<Populat
       }
     }
 
-    // Alice's teammate: same teams, no rows of their own.
+    // Alice's teammate: same teams, no rows of their own, and no say in who runs the team.
     for (const name of cat.memberTables) {
       const t = tables.find((x) => x.name === name);
       const base = find(name, "owner");
       if (!t || !base || t.owner?.kind !== "direct") continue;
       const copy: Record<string, unknown> = { ...base.data, [t.owner.column]: PEOPLE.teammate.id };
+      const role = t.columns.find((c) => ROLE_COLUMN.test(c.name));
+      if (role) {
+        const ranks = role.enumLabels?.length ? role.enumLabels : checkList(t, role.name);
+        const plain = ranks.filter((v) => !POWERFUL.test(v));
+        if (ranks.length ? plain.length : POWERFUL.test(String(copy[role.name] ?? ""))) copy[role.name] = plain.find((v) => ORDINARY.test(v)) ?? plain[0] ?? "member";
+      }
       for (const c of t.columns) if (c.generated || c.identity || (t.primaryKey.includes(c.name) && t.primaryKey.length === 1 && c.defaultExpr)) delete copy[c.name];
       const cols = Object.keys(copy);
       await sb
-        .exec(`INSERT INTO ${t.qualified} (${cols.map(quoteIdent).join(", ")}) SELECT ${cols.map(quoteIdent).join(", ")} FROM jsonb_populate_record(NULL::${t.qualified}, ${literal(JSON.stringify(copy))})`)
+        .query<{ row: Record<string, unknown> }>(`INSERT INTO ${t.qualified} (${cols.map(quoteIdent).join(", ")}) SELECT ${cols.map(quoteIdent).join(", ")} FROM jsonb_populate_record(NULL::${t.qualified}, ${literal(JSON.stringify(copy))}) RETURNING to_jsonb(${t.qualified}.*) AS row`)
+        .then((made) => rows.push({ table: name, world: "teammate", state: "default", data: made.rows[0].row }))
         .catch(() => undefined);
     }
   } finally {

@@ -100,6 +100,14 @@ test("a model's fix that leaves the door open is rejected; a good one is kept", 
   assert.equal(good.fixes[0].author, "llm");
 });
 
+test("a model may doubt that a table is private, not what kind of private it is", async () => {
+  const rules = ["ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY", 'CREATE POLICY "own" ON public.orders FOR ALL TO authenticated USING ((SELECT auth.uid()) = user_id)'];
+  const internal = await runAccessCheck(ORDERS, modelThatWrites(rules, [{ table: "orders", class: "internal" }]));
+  assert.ok(internal.findings.find((f) => f.id === "orders:leak")?.sure);
+  const open = await runAccessCheck(ORDERS, modelThatWrites(rules, [{ table: "orders", class: "public" }]));
+  assert.equal(open.findings.find((f) => f.id === "orders:leak")?.question, "purpose");
+});
+
 const TEAM = [
   {
     path: "1.sql",

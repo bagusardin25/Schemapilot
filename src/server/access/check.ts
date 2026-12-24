@@ -4,13 +4,13 @@ import { runRepairer } from "../agents/repairer";
 import type { LlmContext } from "../llm/providers";
 import { readCatalog } from "./catalog";
 import { findLeaks } from "./findings";
-import { expected, readIntents, type IntentOptions } from "./intent";
+import { applyAnswers, expected, readIntents, type IntentOptions } from "./intent";
 import { populate } from "./populate";
 import { buildProbes, runProbes } from "./probes";
 import { rebuildProject, uncertainTables, type RebuildResult } from "./rebuild";
 import { appChanges, legitimateProbes, repairWithRules, type AccessState } from "./repair";
 import { createSupabaseSandbox } from "./supabase-shim";
-import { OPS, type BreakIn, type BrokenRule, type Finding, type GateResult, type IntentClass, type Op, type ProbeResult, type ProjectFile, type TableFix, type TableIntent } from "./types";
+import { OPS, type Answers, type BreakIn, type BrokenRule, type Finding, type GateResult, type IntentClass, type Judging, type Op, type ProbeResult, type ProjectFile, type TableFix, type TableIntent } from "./types";
 import { mergeStatements, verifyFixes, type Verification } from "./verify";
 
 /** rebuild → populate → break in → judge → repair → prove, with the proof deciding every retry. */
@@ -23,6 +23,8 @@ export type CheckEvent =
   | { type: "gates"; iteration: number; gates: GateResult[] };
 
 export interface CheckOptions extends IntentOptions {
+  /** What the developer said about the open doors of an earlier run, by finding id. */
+  answers?: Answers;
   onEvent?: (e: CheckEvent) => void;
   signal?: AbortSignal;
   maxIterations?: number;
@@ -52,6 +54,8 @@ export interface AccessReport {
   status: "clean" | "fixed" | "partly_fixed" | "questions" | "not_fixed";
   tables: TableReport[];
   findings: FindingReport[];
+  /** Doors the developer left open on purpose. Missing in reports from before that was asked. */
+  accepted?: { id: string; title: string }[];
   broken: BrokenRule[];
   fixes: TableFix[];
   gates: GateResult[];
@@ -76,7 +80,7 @@ const ROW_COLUMNS = 14;
 
 /** The request to show for a finding: a visitor's before a stranger's, a read before a write. */
 function breakInOf(f: Finding, evidence: Finding["evidence"], before: ProbeResult[], after: ProbeResult[] | null): BreakIn | null {
-  const mine = before.filter((x) => f.probes.includes(x.id) && (x.actor === "visitor" || x.actor === "stranger"));
+  const mine = before.filter((x) => f.probes.includes(x.id));
   const best = mine.sort((a, b) => Number(b.actor === "visitor") - Number(a.actor === "visitor") || OPS.indexOf(a.op) - OPS.indexOf(b.op) || Number(a.state === "published") - Number(b.state === "published"))[0];
   if (!best) return null;
   const now = after?.find((x) => x.id === best.id);
@@ -127,7 +131,7 @@ export async function runAccessCheck(files: ProjectFile[], llm: LlmContext, opts
     const cat = await readCatalog(sb);
     const tables = cat.relations.filter((r) => r.kind === "table");
     if (!tables.length) throw new EmptyProjectError(rebuild.issues[0] ? `No table could be created. First problem: ${rebuild.issues[0].error}` : "These files create no tables in the public schema.");
-    emit({ type: "note", agent: "Builder", message: `Rebuilt ${tables.length} tables from ${files.length} migration file${files.length === 1 ? "" : "s"}; ${rebuild.relevantApplied} of ${rebuild.relevant} access-related statements ran.` });
+    emit({ type: "note", agent: "Builder", message: `Rebuilt ${tables.length} table${tables.length === 1 ? "" : "s"} from ${files.length} migration file${files.length === 1 ? "" : "s"}; ${rebuild.relevantApplied} of ${rebuild.relevant} access-related statements ran.` });
 
     emit({ type: "stage", stage: "populate" });
     const pop = await populate(sb, cat);
@@ -146,17 +150,15 @@ export async function runAccessCheck(files: ProjectFile[], llm: LlmContext, opts
     const map = await runCartographer(llm, cat, results, byRules, opts);
     count(map.runs);
     for (const r of map.runs) emit({ type: "note", agent: "Cartographer", model: r.model, ms: r.latencyMs, message: `Decided what ${r.value.length} reachable table${r.value.length === 1 ? " is" : "s are"} for.`, detail: r.value.map((i) => `${i.table}: ${i.class}${i.sure ? "" : " (not sure)"}. ${i.reason}`).join("\n") });
-    const intents = map.intents;
-    const uncertain = uncertainTables(rebuild, tables.map((t) => t.name));
-    const { findings: found, broken } = findLeaks(cat, pop, intents, results, uncertain);
-    // "I invite people" answers this question: every account belongs to somebody the developer let in.
-    const findings = opts.openSignup === false ? found.filter((f) => f.question !== "signup") : found;
+    const intents = applyAnswers(map.intents, cat, opts.answers);
+    const judging: Judging = { uncertain: uncertainTables(rebuild, tables.map((t) => t.name)), openSignup: opts.openSignup, answers: opts.answers };
+    const { findings, accepted, broken } = findLeaks(cat, pop, intents, results, judging);
     const certain = findings.filter((f) => f.sure);
     emit({ type: "note", agent: "Judge", message: certain.length ? `${certain.length} proven problem${certain.length === 1 ? "" : "s"}, ${findings.length - certain.length} question${findings.length - certain.length === 1 ? "" : "s"}.` : findings.length ? `Nothing proven, ${findings.length} question${findings.length === 1 ? "" : "s"}.` : "Nobody got anywhere they should not be." });
     stop();
 
-    const legit = await legitimateProbes(sb, cat, pop, intents, results, findings);
-    const state: AccessState = { sb, cat, pop, intents, results, findings, uncertain, legit };
+    const legit = await legitimateProbes(sb, cat, pop, intents, results, findings, accepted);
+    const state: AccessState = { sb, cat, pop, intents, results, findings, judging, legit };
     const targets = [...new Set(certain.map((f) => f.table))];
     const iterations: AccessReport["iterations"] = [];
     let fixes: TableFix[] = [];
@@ -259,13 +261,14 @@ export async function runAccessCheck(files: ProjectFile[], llm: LlmContext, opts
         const fixed = fixedTables.has(f.table) && !remaining.some((x) => x.id === f.id && (x.sure || !f.sure));
         return { ...f, fixed, breakIn: breakInOf(f, evidence, results, fixed ? after : null) };
       }),
+      accepted: accepted.map(({ id, title }) => ({ id, title })),
       broken,
       fixes,
       gates: proof?.gates ?? [],
       iterations,
       migration: migrationScript(fixes),
       rollback: script(proof?.rollback ?? []),
-      appChanges: appChanges(fixes),
+      appChanges: appChanges(fixes, findings),
       rebuild: { ...rebuild, issues: rebuild.issues.map(({ path, error, statement }) => ({ path, error, statement })) },
       unfilled: pop.skipped,
       stats: { tables: tables.length, attempts: results.length, attemptsAfter: proof?.after?.results.length ?? 0, durationMs: Math.round(performance.now() - t0), tokens: usage.tokens, models: [...usage.models] },

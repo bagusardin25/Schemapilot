@@ -13,7 +13,7 @@ const OWNER_NAMES = [
 const BYSTANDER = /(?:assigned|approved|reviewed|updated|modified|deleted|invited|verified|resolved|processed|receiver|recipient|to_user|target)|(?<!created|owned|posted|uploaded|submitted|written|requested|ordered|booked)_by(?:_id)?$/i;
 const MEMBER_TABLE = /(?:member|participant|collaborator|membership|enrol|_users$|^users_|user_(?:roles?|teams?|orgs?|organi[sz]ations?|workspaces?|groups?|compan)|(?:team|org|organi[sz]ation|workspace|group|company|clinic|store|project)_(?:users?|staff|access|roles?))/i;
 
-const POWER_TABLE = /(?:^|_)(?:admins?(?:_emails?)?|administrators?|staffs?|moderators?|super_?(?:users?|admins?)|platform_(?:users?|admins?)|operators?|employees?|back_?office)(?:_(?:users?|profiles?|members?|accounts?|roles?|permissions?))?$/i;
+const POWER_TABLE = /(?:^|_)(?:admins?(?:_emails?)?|administrators?|staffs?|moderators?|super_?(?:users?|admins?)|platform_(?:users?|admins?)|operators?|employees?|back_?office)(?:_(?:users?|profiles?|members?|accounts?|roles?|permissions?))?$|^(?:app_|site_|platform_)?owners$/i;
 
 const unquote = (s: string) => s.replace(/^public\./, "").replace(/^"|"$/g, "").replace(/""/g, '"');
 
@@ -41,13 +41,36 @@ function columnsInRules(r: Relation): Set<string> {
   return out;
 }
 
+const fks = (t: Relation) =>
+  t.constraints
+    .filter((k) => k.type === "f" && k.columns.length === 1 && k.refTable && k.refColumns?.length === 1)
+    .map((k) => ({ column: k.columns[0], table: k.refTable!, refColumn: k.refColumns![0] }));
+
+/** The team a membership row belongs to: its column, and the table that column points at. */
+export function teamOf(member: Relation, cat: AccessCatalog): { column: string; team: Relation; teamColumn: string } | null {
+  for (const f of fks(member)) {
+    const team = cat.relations.find((r) => r.kind === "table" && r.name === unquote(f.table));
+    if (team && team !== member && !member.userColumns.includes(f.column)) return { column: f.column, team, teamColumn: f.refColumn };
+  }
+  return null;
+}
+
+/**
+ * Does one of the project's own functions or rules decide by this column of this table? Either it
+ * compares the column with something, or it looks up nothing else about the caller.
+ */
+export function decidesBy(cat: AccessCatalog, table: string, column: string): boolean {
+  const name = column.replace(/[$]/g, "\\$&");
+  const reads = new RegExp(`(?<!\\w)${table.replace(/[$]/g, "\\$&")}(?!\\w)`, "i");
+  const compares = new RegExp(`\\w*${name}\\w*"?\\)*(?:::\\w+)?\\s*(?:=|<>|!=|(?:not\\s+)?in\\s*\\()\\s*(?:any\\s*)?[('A]`, "i");
+  const looksUp = new RegExp(`select\\s+(?:\\w+\\.)?"?${name}"?(?:::\\w+)?\\s+(?:into\\s+\\w+\\s+)?from`, "i");
+  // auth.role() is the caller's API role, not a column.
+  return cat.logic.map((body) => body.replace(/auth\.role\(\)/gi, "")).some((body) => reads.test(body) && (compares.test(body) || looksUp.test(body)));
+}
+
 function findOwners(relations: Relation[]): string[] {
   const tables = relations.filter((r) => r.kind === "table");
   const byName = new Map(tables.map((t) => [t.name, t]));
-  const fks = (t: Relation) =>
-    t.constraints
-      .filter((k) => k.type === "f" && k.columns.length === 1 && k.refTable && k.refColumns?.length === 1)
-      .map((k) => ({ column: k.columns[0], table: k.refTable!, refColumn: k.refColumns![0] }));
 
   // Profile tables: their own key is the user's id.
   const profileKey = new Map<string, string>();
@@ -72,8 +95,10 @@ function findOwners(relations: Relation[]): string[] {
     const linked = new Set(fks(t).map((f) => f.column));
     for (const c of t.columns) if (!linked.has(c.name) && c.baseType === "uuid" && ownerRank(c.name) < 2) users.add(c.name);
     t.userColumns = [...users];
-    const best = [...users].sort((a, b) => ownerRank(a) - ownerRank(b))[0];
-    if (best && ownerRank(best) < 10) t.owner = { kind: "direct", column: best };
+    // The rules know best: in `reporter_id = auth.uid()` the other user column is whom it is about.
+    const signs = (name: string) => rules.get(t.name)!.has(name) || /auth\.uid\(\)/i.test(t.columns.find((c) => c.name === name)?.defaultExpr ?? "");
+    const best = [...users].filter((c) => ownerRank(c) < 10).sort((a, b) => Number(signs(b)) - Number(signs(a)) || ownerRank(a) - ownerRank(b))[0];
+    if (best) t.owner = { kind: "direct", column: best };
   }
 
   const memberTables = tables.filter((t) => {
@@ -149,10 +174,15 @@ export async function readCatalog(sb: Sandbox): Promise<AccessCatalog> {
       WHERE c.relnamespace = 'public'::regnamespace AND NOT a.attisdropped AND x.grantee <> c.relowner
       ORDER BY 1, 2, 3, 4`
   );
-  const bodies = await sb.query<{ src: string }>(
-    `SELECT coalesce(p.prosrc, '') AS src FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+  const bodies = await sb.query<{ name: string; src: string }>(
+    `SELECT p.proname::text AS name, coalesce(nullif(p.prosrc, ''), pg_get_functiondef(p.oid), '') AS src FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
       WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'auth', 'storage', 'extensions', 'realtime', 'vault', 'cron', 'net', 'supabase_functions', 'sp_probe')`
   );
+  const consults = (expr: string, depth = 2): string => {
+    const called = new Set([...expr.matchAll(/([a-z_][\w$]*)\s*\(/gi)].map((m) => m[1].toLowerCase()));
+    const own = bodies.rows.filter((b) => called.has(b.name.toLowerCase())).map((b) => b.src.replace(/--[^\n]*/g, ""));
+    return [...own, ...(depth > 1 ? own.map((src) => consults(src, depth - 1)) : [])].filter(Boolean).join("\n");
+  };
   const triggers = await sb.query<{ table: string; type: number }>(
     `SELECT c.relname::text AS "table", t.tgtype::int AS type FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
       WHERE NOT t.tgisinternal AND c.relnamespace = 'public'::regnamespace AND (t.tgtype & 2) = 2`
@@ -193,7 +223,7 @@ export async function readCatalog(sb: Sandbox): Promise<AccessCatalog> {
       constraints: table?.constraints ?? [],
       primaryKey: table?.constraints.find((k) => k.type === "p")?.columns ?? [],
       rls: r.rls,
-      policies: pols.rows.filter((p) => p.table === r.name).map((p) => ({ name: p.name, command: p.command, roles: p.roles, permissive: p.permissive, using: p.using, check: p.check })),
+      policies: pols.rows.filter((p) => p.table === r.name).map((p) => ({ name: p.name, command: p.command, roles: p.roles, permissive: p.permissive, using: p.using, check: p.check, consults: consults(`${p.using ?? ""} ${p.check ?? ""}`) || undefined })),
       grants: { anon: grant("anon"), authenticated: grant("authenticated") },
       securityInvoker: isView ? r.invoker : undefined,
       viewDef: r.def ?? undefined,
@@ -204,7 +234,10 @@ export async function readCatalog(sb: Sandbox): Promise<AccessCatalog> {
     });
   }
   const memberTables = findOwners(relations);
-  const powerTables = relations.filter((r) => r.kind === "table" && !memberTables.includes(r.name) && POWER_TABLE.test(r.name)).map((r) => r.name);
-  const logic = [...bodies.rows.map((b) => b.src), ...pols.rows.map((p) => `${p.using ?? ""} ${p.check ?? ""}`)].join("\n");
+  const logic = [...bodies.rows.map((b) => b.src), ...pols.rows.map((p) => `${p.table} ${p.using ?? ""} ${p.check ?? ""}`)];
+  // A list of e-mail addresses that a rule looks the caller up in: the team keeps it, nobody signs up to it.
+  const guestList = (r: Relation) =>
+    !r.owner && r.columns.some((c) => /e_?mail/i.test(c.name)) && !/invit/i.test(r.name) && logic.some((body) => new RegExp(`\\bfrom\\s+(?:public\\.)?"?${r.name.replace(/[$]/g, "\\$&")}"?(?!\\w)`, "i").test(body) && /auth\.email\(\)|auth\.jwt\(\)[^,;]{0,20}'email'/i.test(body));
+  const powerTables = relations.filter((r) => r.kind === "table" && !memberTables.includes(r.name) && (POWER_TABLE.test(r.name) || guestList(r))).map((r) => r.name);
   return { relations, memberTables, powerTables, logic };
 }

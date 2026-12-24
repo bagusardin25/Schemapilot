@@ -99,7 +99,7 @@ export function mergeStatements(fixes: TableFix[]): { table: string; sql: string
 }
 
 export async function verifyFixes(state: AccessState, fixes: TableFix[]): Promise<Verification> {
-  const { sb, cat, pop, intents, results, uncertain, legit } = state;
+  const { sb, cat, pop, intents, results, judging, legit } = state;
   const targets = state.findings.filter((f) => f.sure && fixes.some((x) => x.table === f.table));
   const tables = new Set(fixes.map((f) => f.table));
   const statements = mergeStatements(fixes);
@@ -142,7 +142,7 @@ export async function verifyFixes(state: AccessState, fixes: TableFix[]): Promis
     }
     const fixedCat = await readCatalog(sb);
     const after = await runProbes(sb, fixedCat, buildProbes(fixedCat, pop));
-    const left = findLeaks(fixedCat, pop, intents, after, uncertain).findings;
+    const left = findLeaks(fixedCat, pop, intents, after, judging).findings;
 
     // Gate 1: the same break-ins fail now.
     const closed: Failure[] = targets

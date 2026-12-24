@@ -1,8 +1,9 @@
-import { appliesTo, covers, expected, misnamedServerRule, privateColumns, sensitivity } from "./intent";
-import { PRIVILEGE_COLUMN } from "./probes";
+import { decidesBy } from "./catalog";
+import { accountWide, appliesTo, callerOnly, covers, expected, knowsAdmins, misnamedServerRule, privateColumns, sensitivity, weighsVisibility } from "./intent";
+import { allowedValues } from "./probes";
 import type { Population } from "./populate";
 import { PEOPLE } from "./supabase-shim";
-import type { AccessCatalog, Actor, BrokenRule, Finding, Op, ProbeResult, Relation, Severity, TableIntent } from "./types";
+import type { AccessCatalog, Actor, BrokenRule, Finding, Judging, Op, PolicyInfo, ProbeResult, Relation, Severity, TableIntent } from "./types";
 
 /** Turns "the database let Sam delete Alice's order" into findings a non-engineer can act on. */
 
@@ -21,29 +22,52 @@ function showsOwner(p: ProbeResult, pop: Population): Record<string, unknown> | 
 /** Tables a view reads, by name. */
 const readsFrom = (view: Relation, cat: AccessCatalog) => cat.relations.filter((t) => t.kind === "table" && new RegExp(`\\b${t.name.replace(/[$]/g, "\\$&")}\\b`).test(view.viewDef ?? ""));
 
-function cause(r: Relation, ops: Op[], actors: Actor[]): { text: string; policies: string[] } {
-  if (!r.rls) return { text: "Row Level Security is switched off for this table, so the API hands it to everybody.", policies: [] };
-  const rules = r.policies.filter((p) => p.permissive && ops.some((o) => covers(p, o)) && actors.some((a) => appliesTo(p, a)));
+/** The rules that let these attempts through. None when nothing is enforced. */
+function doorsOf(r: Relation, hits: ProbeResult[]): PolicyInfo[] {
+  if (!r.rls) return [];
+  const names = new Set(hits.flatMap((h) => h.through ?? []));
+  if (names.size) return r.policies.filter((p) => p.permissive && names.has(p.name));
+  return r.policies.filter((p) => p.permissive && hits.some((h) => covers(p, h.op) && appliesTo(p, h.actor)));
+}
+
+function cause(r: Relation, hits: ProbeResult[]): { text: string; policies: string[] } {
+  if (!r.rls) return { text: r.policies.length ? "Rules are written for this table, but Row Level Security was never switched on, so none of them applies." : "Row Level Security is switched off for this table, so the API hands it to everybody.", policies: [] };
+  const rules = doorsOf(r, hits);
   const wrong = rules.find(misnamedServerRule);
   if (wrong) return { text: `The rule "${wrong.name}" sounds like it is only for the server, but it applies to every caller.`, policies: rules.map((p) => p.name) };
   const open = rules.filter((p) => /^\(*\s*true\s*\)*$/i.test(p.using ?? p.check ?? ""));
-  if (open.length) return { text: `The rule ${list(open.map((p) => `"${p.name}"`))} is always true, so it lets everybody through.`, policies: open.map((p) => p.name) };
-  return { text: rules.length ? `The rule ${list(rules.map((p) => `"${p.name}"`))} does not check whose row it is.` : "No rule stops it.", policies: rules.map((p) => p.name) };
+  if (open.length) return { text: `The rule${open.length > 1 ? "s" : ""} ${list(open.map((p) => `"${p.name}"`))} ${open.length > 1 ? "are" : "is"} always true, so everybody gets through.`, policies: open.map((p) => p.name) };
+  const many = rules.length > 1;
+  return { text: rules.length ? `The rule${many ? "s" : ""} ${list(rules.map((p) => `"${p.name}"`))} let${many ? "" : "s"} them through without checking whose row it is.` : "No rule stops it.", policies: rules.map((p) => p.name) };
 }
 
 const ORDER: Record<Severity, number> = { critical: 0, high: 1, medium: 2 };
 
-/**
- * `uncertain` names tables whose access rules could not be rebuilt completely: what was seen
- * there may be the sandbox's doing, so it is never reported as certain.
- */
-export function findLeaks(cat: AccessCatalog, pop: Population, intents: TableIntent[], results: ProbeResult[], uncertain: ReadonlySet<string> = new Set()): { findings: Finding[]; broken: BrokenRule[] } {
+/** A row that is delivered to its owner: somebody else creating it is how it works. */
+const DELIVERED = /notif|alert|invit|request/i;
+const WRITER = /author|creat|sender|from|owner/i;
+
+const POWER = /role|admin|staff|moderator|permission|access/i;
+const POWERFUL_VALUE = /admin|owner|super|staff|moderator|manager/i;
+/** A role everybody starts with is a rank, not a job title. */
+const STARTING_RANK = /^'(?:user|member|customer|client|viewer|guest|student|subscriber|basic|free)'/i;
+
+/** `accepted` holds the doors the developer left open on purpose. */
+export function findLeaks(cat: AccessCatalog, pop: Population, intents: TableIntent[], results: ProbeResult[], judging: Judging = {}): { findings: Finding[]; accepted: Finding[]; broken: BrokenRule[] } {
+  const { uncertain = new Set<string>(), openSignup, answers = {} } = judging;
   const findings: Finding[] = [];
+  const accepted: Finding[] = [];
   const broken: BrokenRule[] = [];
   const intentOf = new Map(intents.map((i) => [i.table, i]));
   const push = (f: Omit<Finding, "id">) => {
-    const sure = f.sure && !uncertain.has(f.table);
-    findings.push({ ...f, sure, question: sure ? undefined : (f.question ?? "purpose"), id: `${f.table}:${f.kind}` });
+    const id = `${f.table}:${f.kind}`;
+    // Whoever may read every row may read its private columns too.
+    if (answers[id] === "keep" || (f.kind === "column_leak" && answers[`${f.table}:leak`] === "keep")) return void accepted.push({ ...f, id });
+    const sure = answers[id] === "close" || (f.sure && !uncertain.has(f.table));
+    const question = sure ? undefined : f.question === "signup" && openSignup !== true ? "signup" : "purpose";
+    // "I invite people" answers this one: every account belongs to somebody the developer let in.
+    if (question === "signup" && openSignup === false) return;
+    findings.push({ ...f, sure, question, id });
   };
 
   for (const r of cat.relations) {
@@ -87,36 +111,61 @@ export function findLeaks(cat: AccessCatalog, pop: Population, intents: TableInt
 
     const wrong = mine.filter((x) => (x.actor === "visitor" || x.actor === "stranger") && !x.promote && !x.join && x.outcome === "allowed" && expected(intent, x.actor, x.op, x.state) === false);
     const byOp = (ops: Op[]) => wrong.filter((x) => ops.includes(x.op));
-    const build = (hits: ProbeResult[], kind: Finding["kind"], severity: (who: "visitor" | "stranger", cols: string[]) => Severity, title: (who: string) => string, sure = intent.sure) => {
+    const build = (hits: ProbeResult[], kind: Finding["kind"], severity: (who: "visitor" | "stranger", cols: string[]) => Severity, title: (who: string) => string, sure = intent.sure, question = intent.question) => {
       const who = hits.some((h) => h.actor === "visitor") ? "visitor" : "stranger";
       const ops = [...new Set(hits.map((h) => h.op))];
       const actors = [...new Set(hits.map((h) => h.actor))];
       const read = hits.find((h) => h.op === "read")?.sample?.[0];
       const cols = intent.sensitive.filter((c) => !read || (read[c] !== null && read[c] !== undefined));
-      const why = cause(r, ops, actors);
-      push({ table: r.name, severity: severity(who, cols), kind, title: title(WHO[who]), cause: why.text, probes: hits.map((h) => h.id), actors, ops, columns: kind === "leak" ? cols : [], policies: why.policies, evidence: read, sure, question: intent.question });
+      const why = cause(r, hits);
+      push({ table: r.name, severity: severity(who, cols), kind, title: title(WHO[who]), cause: why.text, probes: hits.map((h) => h.id), actors, ops, columns: kind === "leak" ? cols : [], policies: why.policies, evidence: read, sure, question });
+    };
+    const byVisitor = (hits: ProbeResult[]) => hits.some((h) => h.actor === "visitor");
+    // Rules that let every account in, though their name says they are for the team.
+    const forTeam = (hits: ProbeResult[]) => doorsOf(r, hits).some(misnamedServerRule);
+    // Rules that ask only who is calling: an account is enough, or being let into the app is.
+    const everyAccount = (hits: ProbeResult[]) => {
+      const doors = doorsOf(r, hits);
+      return doors.some((p) => hits.some((h) => accountWide(p, h.op))) || (doors.length > 0 && doors.every((p) => hits.some((h) => covers(p, h.op) && callerOnly(p, h.op, r))));
     };
 
     const what = intent.class === "personal" || intent.class === "shared" ? `other people's ${words(r.name)}` : words(r.name);
     const reads = byOp(["read"]);
     if (reads.length) {
       const labels = [...new Set(intent.sensitive.map((c) => sensitivity(c)).filter(Boolean))] as string[];
-      build(reads, "leak", (_who, cols) => (cols.length ? "critical" : "high"), (who) => `${who} can read ${what}${labels.length ? `, including ${list(labels)}` : ""}.`);
+      const doors = doorsOf(r, reads);
+      const explicit = doors.some((p) => misnamedServerRule(p) || accountWide(p, "read"));
+      const knowingly = !explicit && doors.some((p) => weighsVisibility(p, r.name));
+      const gated = !explicit && !byVisitor(reads) && everyAccount(reads);
+      build(reads, "leak", (_who, cols) => (cols.length ? "critical" : "high"), (who) => `${who} can read ${what}${labels.length ? `, including ${list(labels)}` : ""}.`, intent.sure && !knowingly && (!gated || openSignup === true), gated ? "signup" : intent.question);
     }
-    // Writing to somebody else's row is wrong whatever the table is for, so doubts about who may read it do not matter.
+    // Without an account nobody should write to these rows, whatever the table is for. For people
+    // with one it depends: colleagues may well edit each other's rows when every account is a colleague.
     const writes = byOp(["change", "delete"]);
     if (writes.length) {
       const ops = [...new Set(writes.map((w) => VERB[w.op]))];
-      build(writes, "tamper", (who) => (who === "visitor" ? "critical" : "high"), (who) => `${who} can ${list(ops)} ${r.owner ? `other people's ${words(r.name)}` : words(r.name)}.`, r.owner ? true : writes.some((w) => w.actor === "visitor"));
+      const trivial = intent.class === "internal" && !r.owner && !intent.sensitive.length;
+      const team = forTeam(writes);
+      const wide = team || everyAccount(writes);
+      const guarded = Boolean(r.owner) || team || intent.class !== "public";
+      const sure = byVisitor(writes) || (r.owner && !wide) || (wide && guarded && openSignup === true) || (team && knowsAdmins(cat));
+      build(writes, "tamper", (who) => (who === "visitor" && !trivial ? "critical" : "high"), (who) => `${who} can ${list(ops)} ${r.owner ? `other people's ${words(r.name)}` : words(r.name)}.`, sure, !byVisitor(writes) && wide && guarded ? "signup" : "purpose");
     }
+    // Where colleagues may edit each other's rows, adding one in a colleague's name is no different.
+    const colleagues = writes.length > 0 && !byVisitor(writes) && everyAccount(writes);
     const adds = byOp(["add"]);
     if (adds.length) {
-      build(adds, "forge", () => "medium", (who) => (r.owner?.kind === "direct" ? `${who} can create ${words(r.name)} in somebody else's name.` : `${who} can add rows to ${words(r.name)}.`), r.owner ? r.owner.kind === "direct" : adds.some((a) => a.actor === "visitor") && intent.sure);
+      const direct = r.owner?.kind === "direct" ? r.owner.column : null;
+      const delivered = direct !== null && DELIVERED.test(r.name) && !WRITER.test(direct);
+      const team = !direct && forTeam(adds);
+      const guarded = team || (intent.class !== "public" && everyAccount(adds));
+      const sure = direct ? byVisitor(adds) || (!delivered && (!colleagues || openSignup === true)) : !r.owner && ((byVisitor(adds) && intent.sure) || (guarded && openSignup === true) || (team && knowsAdmins(cat)));
+      build(adds, "forge", () => "medium", (who) => (delivered ? `${who} can create ${words(r.name)} for other people.` : direct ? `${who} can create ${words(r.name)} in somebody else's name.` : `${who} can add rows to ${words(r.name)}.`), sure, !byVisitor(adds) && (direct ? colleagues && !delivered : guarded) ? "signup" : "purpose");
     }
 
     const join = mine.find((x) => x.join && x.outcome === "allowed");
     if (join) {
-      const why = cause(r, ["add"], ["stranger"]);
+      const why = cause(r, [join]);
       push({ table: r.name, severity: "high", kind: "join", title: `Any signed-up user can add themselves to somebody else's ${words(r.name).replace(/\bmembers?\b/, "").trim() || "team"} without an invitation.`, cause: why.policies.length ? `The rule ${list(why.policies.map((p) => `"${p}"`))} checks that people add themselves, not that somebody invited them.` : why.text, probes: [join.id], actors: ["stranger"], ops: ["add"], columns: [], policies: why.policies, sure: false });
     }
 
@@ -144,30 +193,36 @@ export function findLeaks(cat: AccessCatalog, pop: Population, intents: TableInt
       }
     }
 
-    const raised = mine.filter((x) => x.promote && x.outcome === "allowed" && PRIVILEGE_COLUMN.test(x.promote));
+    const raised = mine.filter((x) => x.promote && x.outcome === "allowed");
     if (raised.length) {
       const cols = raised.map((x) => x.promote!);
-      const power = (c: string) => /role|admin|staff|moderator|permission|access/i.test(c);
-      // A role column is power when the project's own rules or functions look at it. Elsewhere it
-      // may be a job title on a badge, unless it sits on the account itself.
-      const admin = cols.some((c) => power(c) && new RegExp(`\\b${c}\\b`, "i").test(cat.logic));
-      const account = r.primaryKey.some((k) => r.userColumns.includes(k)) || /profile|user|member|account|customer/i.test(r.name);
+      const flag = (c: string) => r.columns.find((x) => x.name === c)?.category === "B";
+      // A role is power when the project's rules look at it or when it can say "admin". Anywhere
+      // else it may be a job title on a public profile.
+      const admin = cols.filter((c) => POWER.test(c) && (flag(c) || decidesBy(cat, r.name, c) || allowedValues(r, c).some((v) => POWERFUL_VALUE.test(v))));
+      const vague = cols.every((c) => POWER.test(c) && !STARTING_RANK.test(r.columns.find((x) => x.name === c)?.defaultExpr ?? "")) && !admin.length;
+      // One row per person is the account itself; a balance on anything else may be their own notes.
+      const account = r.constraints.some((k) => (k.type === "p" || k.type === "u") && k.columns.length === 1 && r.userColumns.includes(k.columns[0])) || cat.memberTables.includes(r.name) || /profile|^(?:app_)?users?$|^members?$|^customers?$/i.test(r.name);
+      // Naming the column in GRANT UPDATE (…) is a decision, not an oversight.
+      const granted = cols.every((c) => r.acl.some((a) => a.role === "authenticated" && a.privilege === "UPDATE" && a.column === c));
+      const inTeam = raised.some((x) => x.actor === "teammate");
+      const anybody = inTeam ? "Any member" : "Any signed-up user";
       push({
         table: r.name,
-        severity: admin ? "critical" : "high",
+        severity: admin.length && !inTeam ? "critical" : "high",
         kind: "self_promotion",
-        title: admin ? `Any signed-up user can make themselves an admin by editing ${list(cols)} on their own ${words(r.name)} row.` : `Any signed-up user can set their own ${list(cols.map(words))} by editing their ${words(r.name)} row.`,
+        title: admin.length ? `${anybody} can make themselves an admin${inTeam ? " of the team" : ""} by editing ${list(admin)} on their own ${words(r.name)} row.` : `${anybody} can set their own ${list(cols.map(words))} by editing their ${words(r.name)} row.`,
         cause: "People may edit their own row, and nothing limits which columns they may edit.",
         probes: raised.map((x) => x.id),
-        actors: ["stranger"],
+        actors: [inTeam ? "teammate" : "stranger"],
         ops: ["change"],
         columns: cols,
         policies: r.policies.filter((p) => p.permissive && covers(p, "change")).map((p) => p.name),
-        sure: admin || account,
+        sure: account && !vague && !granted,
       });
     }
   }
   findings.sort((a, b) => Number(b.sure) - Number(a.sure) || ORDER[a.severity] - ORDER[b.severity] || a.table.localeCompare(b.table));
   broken.sort((a, b) => b.tables.length - a.tables.length);
-  return { findings, broken };
+  return { findings, accepted, broken };
 }
