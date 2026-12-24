@@ -4,7 +4,7 @@ export const THEME_STORAGE_KEY = "sp-theme";
 
 /**
  * Theme shown to first-time visitors (before they use the toggle).
- * SchemaPilot is dark-first; the light "paper" theme is one toggle away.
+ * The site is dark-first; the light "paper" theme is one toggle away.
  */
 export const DEFAULT_THEME: Theme = "dark";
 

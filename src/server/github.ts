@@ -92,7 +92,7 @@ function apiHeaders(): Record<string, string> {
   const h: Record<string, string> = {
     Accept: "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",
-    "User-Agent": "SchemaPilot-PR-Import",
+    "User-Agent": "Trespass",
   };
   if (config.githubToken) h.Authorization = `Bearer ${config.githubToken}`;
   return h;
@@ -167,7 +167,7 @@ export async function rawFile(fullName: string, sha: string, path: string, maxBy
   const url = `${RAW}/${fullName}/${sha}/${segments.map(encodeURIComponent).join("/")}`;
   let res: Response;
   try {
-    res = await fetch(url, { headers: { "User-Agent": "SchemaPilot-PR-Import" }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), cache: "no-store", redirect: "error" });
+    res = await fetch(url, { headers: { "User-Agent": "Trespass" }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), cache: "no-store", redirect: "error" });
   } catch {
     throw new GitHubImportError(502, "github_unreachable", `Could not download ${path} from GitHub.`);
   }
