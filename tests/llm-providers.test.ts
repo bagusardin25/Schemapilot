@@ -5,7 +5,6 @@ import { z } from "zod";
 import { agentCall } from "../src/server/agents/common";
 import {
   coolingDown,
-  detectByokProvider,
   generateStructured,
   LlmUnavailableError,
   modelChain,
@@ -48,78 +47,61 @@ function context(models: Partial<Record<ProviderName, MockLanguageModelV4>>, rou
     fast: { provider: name, modelId: `${name}-fast`, model: models[name]! },
     reasoning: { provider: name, modelId: `${name}-reasoning`, model: models[name]! },
   }));
-  return { enabled: providers.length > 0, byok: null, providers, routing: parseRouting(routing), down: new Map() };
+  return { enabled: providers.length > 0, providers, routing: parseRouting(routing), down: new Map() };
 }
 
 const Schema = z.object({ answer: z.string() });
 const request = { tier: "fast" as const, schema: Schema, name: "Answer", instructions: "Answer.", prompt: "Say something." };
 const ids = (ctx: LlmContext, ...args: Parameters<typeof modelChain> extends [unknown, ...infer R] ? R : never) => modelChain(ctx, ...args).map((m) => m.modelId);
 
-test("every agent has a lead provider and the other two back it up in ring order", () => {
-  const ctx = context({ google: answers({}), openai: answers({}), deepseek: answers({}) });
-  assert.deepEqual(ids(ctx, "fast", "profiler"), ["google-fast", "openai-fast", "deepseek-fast"]);
-  assert.deepEqual(ids(ctx, "fast", "seeder"), ["deepseek-fast", "google-fast", "openai-fast"]);
-  assert.deepEqual(ids(ctx, "fast", "lock_auditor"), ["openai-fast", "deepseek-fast", "google-fast"]);
-  assert.deepEqual(ids(ctx, "reasoning", "optimizer"), ["openai-reasoning", "deepseek-reasoning", "google-reasoning"]);
-  assert.deepEqual(ids(ctx, "fast", "synthesizer"), ["deepseek-fast", "google-fast", "openai-fast"]);
-});
-
-test("Anthropic leads the seeder and the synthesizer, and DeepSeek leads no agent", () => {
+test("every agent has a lead provider and the others back it up in ring order", () => {
   const ctx = context({ google: answers({}), openai: answers({}), anthropic: answers({}), deepseek: answers({}) });
-  assert.deepEqual(ids(ctx, "fast", "seeder"), ["anthropic-fast", "deepseek-fast", "google-fast", "openai-fast"]);
-  assert.deepEqual(ids(ctx, "fast", "synthesizer")[0], "anthropic-fast");
-  assert.deepEqual(ids(ctx, "reasoning", "optimizer", 1)[0], "anthropic-reasoning");
-  assert.ok(Object.values(ctx.routing).every((lead) => lead !== "deepseek"));
-  assert.equal(parseRouting("seeder=claude").seeder, "anthropic");
+  assert.deepEqual(ids(ctx, "fast", "cartographer"), ["anthropic-fast", "deepseek-fast", "google-fast", "openai-fast"]);
+  assert.deepEqual(ids(ctx, "reasoning", "repairer"), ["openai-reasoning", "anthropic-reasoning", "deepseek-reasoning", "google-reasoning"]);
 });
 
-test("each optimizer iteration is led by the next provider in the ring", () => {
+test("each new draft of a fix is led by the next provider in the ring", () => {
   const ctx = context({ google: answers({}), openai: answers({}), deepseek: answers({}) });
-  assert.equal(ids(ctx, "reasoning", "optimizer", 0)[0], "openai-reasoning");
-  assert.equal(ids(ctx, "reasoning", "optimizer", 1)[0], "deepseek-reasoning");
-  assert.equal(ids(ctx, "reasoning", "optimizer", 2)[0], "google-reasoning");
-  assert.equal(ids(ctx, "reasoning", "optimizer", 3)[0], "openai-reasoning");
+  assert.deepEqual([0, 1, 2, 3].map((draft) => ids(ctx, "reasoning", "repairer", draft)[0]), ["openai-reasoning", "deepseek-reasoning", "google-reasoning", "openai-reasoning"]);
 });
 
-test("a lead without a key hands its agents to the next configured provider", () => {
+test("a lead without a key hands its agent to the next configured provider", () => {
   const ctx = context({ google: answers({}), deepseek: answers({}) });
-  assert.deepEqual(ids(ctx, "reasoning", "lock_auditor"), ["deepseek-reasoning", "google-reasoning"]);
+  assert.deepEqual(ids(ctx, "reasoning", "repairer"), ["deepseek-reasoning", "google-reasoning"]);
   const single = context({ openai: answers({}) });
-  assert.deepEqual(ids(single, "fast", "seeder", 2), ["openai-fast"]);
+  assert.deepEqual(ids(single, "fast", "cartographer", 2), ["openai-fast"]);
 });
 
 test("SP_LLM_ROUTING overrides the lead per agent and ignores nonsense", () => {
-  const routing = parseRouting("optimizer=deepseek, seeder=gemini, bogus=openai, profiler=nobody");
-  assert.equal(routing.optimizer, "deepseek");
-  assert.equal(routing.seeder, "google");
-  assert.equal(routing.profiler, "google");
-  const ctx = context({ google: answers({}), openai: answers({}), deepseek: answers({}) }, "optimizer=deepseek");
-  assert.equal(ids(ctx, "reasoning", "optimizer")[0], "deepseek-reasoning");
+  assert.deepEqual(parseRouting("repairer=deepseek, cartographer=gemini, bogus=openai"), { repairer: "deepseek", cartographer: "google" });
+  assert.deepEqual(parseRouting("cartographer=claude, repairer=nobody"), { cartographer: "anthropic", repairer: "openai" });
+  const ctx = context({ google: answers({}), openai: answers({}), deepseek: answers({}) }, "repairer=deepseek");
+  assert.equal(ids(ctx, "reasoning", "repairer")[0], "deepseek-reasoning");
 });
 
-test("when the lead fails, a backup answers and the dead provider is skipped for the rest of the audit", async () => {
+test("when the lead fails, a backup answers and the dead provider is skipped for the rest of the check", async () => {
   const google = fails(401);
   const openai = answers({ answer: "from openai" });
-  const ctx = context({ google, openai, deepseek: answers({ answer: "from deepseek" }) });
+  const ctx = context({ google, openai, deepseek: answers({ answer: "from deepseek" }) }, "cartographer=google");
 
-  const first = await generateStructured(ctx, { ...request, role: "profiler" });
+  const first = await generateStructured(ctx, { ...request, role: "cartographer" });
   assert.equal(first.output.answer, "from openai");
   assert.equal(first.provider, "openai");
   assert.equal(first.fallback, true);
   assert.match(first.errors[0], /^google-fast: HTTP 401/);
   assert.ok(ctx.down.has("google"));
 
-  const second = await generateStructured(ctx, { ...request, role: "profiler" });
+  const second = await generateStructured(ctx, { ...request, role: "cartographer" });
   assert.equal(second.provider, "openai");
   assert.equal(second.fallback, false, "the dead lead is not tried again, so nothing failed this time");
   assert.equal(google.doGenerateCalls.length, 1);
 });
 
 test("an answer the agent rejects is handed to the next provider, and its tokens still count", async () => {
-  const ctx = context({ google: answers({ answer: "wrong" }), openai: answers({ answer: "right" }), deepseek: answers({ answer: "unused" }) });
+  const ctx = context({ google: answers({ answer: "wrong" }), openai: answers({ answer: "right" }), deepseek: answers({ answer: "unused" }) }, "cartographer=google");
   const res = await generateStructured(ctx, {
     ...request,
-    role: "profiler",
+    role: "cartographer",
     // By convention a string is a rejection reason, so accepted values are never bare strings.
     accept: (out) => (out.answer === "right" ? { text: out.answer.toUpperCase() } : `"${out.answer}" is not grounded`),
   });
@@ -130,16 +112,16 @@ test("an answer the agent rejects is handed to the next provider, and its tokens
   assert.equal(ctx.down.size, 0, "a rejected answer does not mark the provider as down");
 });
 
-test("the deterministic engine answers only after every provider had its turn", async () => {
+test("the rule engine answers only after every provider had its turn", async () => {
   const models = { google: answers({ answer: "a" }), openai: fails(503), deepseek: answers({ answer: "b" }) };
   const ctx = context(models);
   const run = await agentCall(
     ctx,
-    { ...request, role: "seeder" },
+    { ...request, role: "cartographer" },
     () => "never good enough",
-    () => "deterministic answer"
+    () => "rule-based answer"
   );
-  assert.equal(run.value, "deterministic answer");
+  assert.equal(run.value, "rule-based answer");
   assert.equal(run.author, "deterministic");
   assert.equal(run.fallback, true);
   assert.equal(run.tokens, 60);
@@ -160,15 +142,14 @@ const outOfQuota = () =>
 /** A context whose providers have separate fast and reasoning models. */
 function tiered(
   models: Partial<Record<ProviderName, { fast: MockLanguageModelV4; reasoning: MockLanguageModelV4 }>>,
-  byok: ProviderName | null = null,
-  routing = "optimizer=google"
+  routing = "cartographer=google,repairer=google"
 ): LlmContext {
   const providers = PROVIDER_RING.filter((name) => models[name]).map((name) => ({
     name,
     fast: { provider: name, modelId: `${name}-fast`, model: models[name]!.fast },
     reasoning: { provider: name, modelId: `${name}-reasoning`, model: models[name]!.reasoning },
   }));
-  return { enabled: true, byok, providers, routing: parseRouting(routing), down: new Map() };
+  return { enabled: true, providers, routing: parseRouting(routing), down: new Map() };
 }
 
 test("a model out of quota is skipped on its own: the provider's other model keeps working", async () => {
@@ -177,80 +158,46 @@ test("a model out of quota is skipped on its own: the provider's other model kee
   const openai = { fast: answers({ answer: "openai fast" }), reasoning: answers({ answer: "openai reasoning" }) };
   const ctx = tiered({ google, openai });
 
-  // Here the optimizer is routed to Google's reasoning model; it has no quota, so OpenAI's answers.
-  const first = await generateStructured(ctx, { ...request, tier: "reasoning", role: "optimizer" });
+  // Here the repairer is routed to Google's reasoning model; it has no quota, so OpenAI's answers.
+  const first = await generateStructured(ctx, { ...request, tier: "reasoning", role: "repairer" });
   assert.equal(first.model, "openai-reasoning");
   assert.match(first.errors[0], /^google-reasoning: HTTP 429/);
   assert.deepEqual([...ctx.down.keys()], ["google:google-reasoning"], "the model is out, the provider is not");
 
-  // Google's fast model still leads the profiler.
-  const profile = await generateStructured(ctx, { ...request, role: "profiler" });
+  // Google's fast model still leads the cartographer.
+  const profile = await generateStructured(ctx, { ...request, role: "cartographer" });
   assert.equal(profile.model, "google-fast");
 
   // The next reasoning call does not pay for the dead model again, and says its lead was skipped.
-  const second = await generateStructured(ctx, { ...request, tier: "reasoning", role: "optimizer" });
+  const second = await generateStructured(ctx, { ...request, tier: "reasoning", role: "repairer" });
   assert.equal(second.model, "openai-reasoning");
   assert.equal(second.fallback, false);
   assert.match(second.leadSkipped ?? "", /^google-reasoning: HTTP 429/);
   assert.equal(google.reasoning.doGenerateCalls.length, 1);
   // Reasoning models of the other providers come first; Google's fast model is the last resort.
-  assert.deepEqual(ids(ctx, "reasoning", "optimizer"), ["openai-reasoning", "google-fast"]);
+  assert.deepEqual(ids(ctx, "reasoning", "repairer"), ["openai-reasoning", "google-fast"]);
 });
 
 test("with a single provider, its fast model stands in for a reasoning model without quota", async () => {
   resetCooldowns();
   const google = { fast: answers({ answer: "gemini fast" }), reasoning: outOfQuota() };
-  const ctx = tiered({ google }, "google");
-  const res = await generateStructured(ctx, { ...request, tier: "reasoning", role: "optimizer" });
+  const ctx = tiered({ google });
+  const res = await generateStructured(ctx, { ...request, tier: "reasoning", role: "repairer" });
   assert.equal(res.model, "google-fast");
   assert.equal(res.fallback, true);
-  assert.deepEqual(coolingDown(), [], "a visitor's key is never remembered against the server");
 });
 
-test("the server remembers a dead model for a while, so the next audit skips it", async () => {
+test("the server remembers a dead model for a while, so the next check skips it", async () => {
   resetCooldowns();
   const google = { fast: answers({ answer: "gemini fast" }), reasoning: outOfQuota() };
   const openai = { fast: answers({ answer: "openai fast" }), reasoning: answers({ answer: "openai reasoning" }) };
-  await generateStructured(tiered({ google, openai }), { ...request, tier: "reasoning", role: "optimizer" });
+  await generateStructured(tiered({ google, openai }), { ...request, tier: "reasoning", role: "repairer" });
   const resting = coolingDown();
   assert.equal(resting.length, 1);
   assert.equal(resting[0].target, "google:google-reasoning");
   assert.ok(resting[0].retryInSec > 60 && resting[0].retryInSec <= 600);
   resetCooldowns();
   assert.deepEqual(coolingDown(), []);
-});
-
-test("both Gemini key formats are accepted, and neither survives redaction", () => {
-  const classic = `AIza${"b".repeat(35)}`;
-  const dotted = `AQ.${"Ab8_-".repeat(10)}`;
-  assert.equal(detectByokProvider(dotted), "google");
-  assert.equal(detectByokProvider(dotted, "gemini"), "google");
-  assert.equal(detectByokProvider(dotted, "openai"), null);
-  assert.equal(detectByokProvider("AQ.short"), null);
-  const leaked = redact(`request failed for key ${classic} and ${dotted} and sk-${"a".repeat(32)}`);
-  assert.equal(leaked, "request failed for key [redacted] and [redacted] and [redacted]");
-});
-
-test("an sk- key needs the provider named to be taken as DeepSeek", () => {
-  const sk = `sk-${"a".repeat(32)}`;
-  const gemini = `AIza${"b".repeat(35)}`;
-  assert.equal(detectByokProvider(sk), "openai");
-  assert.equal(detectByokProvider(sk, "deepseek"), "deepseek");
-  assert.equal(detectByokProvider(sk, "openai"), "openai");
-  assert.equal(detectByokProvider(gemini), "google");
-  assert.equal(detectByokProvider(gemini, "gemini"), "google");
-  assert.equal(detectByokProvider(gemini, "deepseek"), null);
-  assert.equal(detectByokProvider(sk, "somebody-else"), null);
-  assert.equal(detectByokProvider(`sk-${"a".repeat(400)}`), null, "absurdly long keys are refused");
-});
-
-test("an Anthropic key is recognised by its own prefix and never taken for an OpenAI key", () => {
-  const key = `sk-ant-api03-${"a".repeat(80)}`;
-  assert.equal(detectByokProvider(key), "anthropic");
-  assert.equal(detectByokProvider(key, "anthropic"), "anthropic");
-  assert.equal(detectByokProvider(key, "openai"), null);
-  assert.equal(detectByokProvider(`sk-${"a".repeat(32)}`, "anthropic"), null);
-  assert.equal(redact(`x-api-key ${key} refused`), "x-api-key [redacted] refused");
 });
 
 test("a Claude call is sent the way the current models accept it", async () => {
@@ -274,9 +221,8 @@ test("a Claude call is sent the way the current models accept it", async () => {
   }) as typeof fetch;
   try {
     const key = `sk-ant-api03-${"a".repeat(80)}`;
-    // The deterministic test environment switches the server's LLMs off; a context is built by hand.
-    const provider = providerModels("anthropic", key);
-    const res = await generateStructured({ enabled: true, byok: "anthropic", providers: [provider], routing: parseRouting(""), down: new Map() }, { ...request, tier: "reasoning", role: "optimizer" });
+      const provider = providerModels("anthropic", key);
+    const res = await generateStructured({ enabled: true, providers: [provider], routing: parseRouting(""), down: new Map() }, { ...request, tier: "reasoning", role: "repairer" });
     assert.deepEqual(res.output, { answer: "ok" });
     assert.equal(res.model, "claude-haiku-5-5");
     const [call] = sent;
@@ -295,7 +241,7 @@ test("a Claude call is sent the way the current models accept it", async () => {
   }
 });
 
-test("an account without credit is rested, so the next audits do not call it again", async () => {
+test("an account without credit is rested, so the next checks do not call it again", async () => {
   for (const [status, message] of [[402, "Insufficient Balance"], [400, "Your credit balance is too low to access the Anthropic API."]] as const) {
     resetCooldowns();
     const broke = new MockLanguageModelV4({
@@ -304,7 +250,7 @@ test("an account without credit is rested, so the next audits do not call it aga
       },
     });
     const ctx = context({ anthropic: broke, google: answers({ answer: "ok" }) });
-    const res = await generateStructured(ctx, { ...request, role: "seeder" });
+    const res = await generateStructured(ctx, { ...request, role: "cartographer" });
     assert.equal(res.model, "google-fast");
     assert.ok(ctx.down.has("anthropic"), `HTTP ${status}`);
     assert.deepEqual(coolingDown().map((r) => r.target), ["anthropic"]);
@@ -319,16 +265,15 @@ test("a schema error mentioning lock_timeout does not trip a provider cooldown",
       throw Object.assign(new Error("Could not parse JSON containing SET lock_timeout = '2s'"), { name: "AI_NoObjectGeneratedError" });
     },
   });
-  const ctx = context({ google: badSchema, openai: answers({ answer: "backup ok" }) });
-  const res = await generateStructured(ctx, { ...request, role: "profiler" });
+  const ctx = context({ google: badSchema, openai: answers({ answer: "backup ok" }) }, "cartographer=google");
+  const res = await generateStructured(ctx, { ...request, role: "cartographer" });
   assert.equal(res.model, "openai-fast");
   assert.equal(res.fallback, true);
   assert.equal(ctx.down.size, 0, "schema validation errors must not mark the provider or model down");
   assert.deepEqual(coolingDown(), []);
 });
 
-test("redact scrubs GitHub tokens in addition to LLM keys", () => {
-  const ghp = `ghp_${"x".repeat(36)}`;
-  const pat = `github_pat_${"y".repeat(32)}`;
-  assert.equal(redact(`auth failed: ${ghp} and ${pat}`), "auth failed: [redacted] and [redacted]");
+test("redact scrubs every kind of key and token", () => {
+  const secrets = [`AIza${"b".repeat(35)}`, `AQ.${"Ab8_-".repeat(10)}`, `sk-${"a".repeat(32)}`, `sk-ant-api03-${"a".repeat(80)}`, `ghp_${"x".repeat(36)}`, `github_pat_${"y".repeat(32)}`];
+  for (const secret of secrets) assert.equal(redact(`request with ${secret} failed`), "request with [redacted] failed");
 });

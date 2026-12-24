@@ -7,51 +7,38 @@ import type { z } from "zod";
 import { config } from "../config";
 
 /**
- * LLM access for the agents. Up to four providers (Gemini, OpenAI, Anthropic, DeepSeek) share one audit:
+ * Model access for the two agents. Up to four providers (Gemini, OpenAI, Anthropic, DeepSeek) stand in for each other:
  *
- * - Role routing: every agent has a lead provider, so a normal audit already uses several.
+ * - Role routing: every agent has a lead provider.
  * - Backup: when the lead errors, times out or returns an answer the agent's own checks reject,
- *   the next provider in the ring answers instead; the deterministic engine is the last resort.
- * - Rotation: when a gate rejects the optimizer's patch, the next iteration is led by the next
- *   provider, so a different model gets the retry together with the gate's diagnostic.
- * - Circuit breaker: what fails hard is skipped for the rest of that audit, so it costs one
+ *   the next provider in the ring answers instead; the rule engine is the last resort.
+ * - Rotation: when a gate rejects a fix, the next draft is led by the next provider, so a
+ *   different model gets the retry together with the gate's reasons.
+ * - Circuit breaker: what fails hard is skipped for the rest of that check, so it costs one
  *   failed call, not one per agent. A bad key, an empty balance or an unreachable host takes the whole
  *   provider out; a quota, an unknown model or a timeout takes out that one model, and the provider's
- *   fast model may still answer a reasoning call as the last resort. With the server's own keys
- *   the breaker is remembered for a few minutes, so the next audits skip the dead model too.
+ *   fast model may still answer a reasoning call as the last resort. The breaker
+ *   is remembered for a few minutes, so the next checks skip the dead model too.
  *
- * A request that brings its own key uses only that provider. Keys never leave this module: they
- * are not logged, not stored, and redacted from every error message that could reach the trace.
+ * Keys never leave this module: they are not logged, and they are redacted from every error
+ * message that could reach a visitor.
  */
 
 export type Tier = "fast" | "reasoning";
 export type ProviderName = "google" | "openai" | "anthropic" | "deepseek";
-export type AgentRole = "profiler" | "seeder" | "lock_auditor" | "optimizer" | "synthesizer" | "cartographer" | "repairer";
+export type AgentRole = "cartographer" | "repairer";
 
 /** The order providers hand work to each other in. */
 export const PROVIDER_RING: readonly ProviderName[] = ["google", "openai", "anthropic", "deepseek"];
 
-export const PROVIDER_LABELS: Record<ProviderName, string> = { google: "Google Gemini", openai: "OpenAI", anthropic: "Anthropic", deepseek: "DeepSeek" };
+const PROVIDER_LABELS: Record<ProviderName, string> = { google: "Google Gemini", openai: "OpenAI", anthropic: "Anthropic", deepseek: "DeepSeek" };
 
-/**
- * Lead provider per agent unless SP_LLM_ROUTING says otherwise. The four fast calls are spread
- * over Gemini, OpenAI and Anthropic; the Optimizer, the one reasoning call, leads with OpenAI
- * because free-tier Gemini keys carry no quota for Gemini's reasoning model. DeepSeek leads no
- * agent: with a key it only backs the others up.
- */
-const DEFAULT_ROUTING: Record<AgentRole, ProviderName> = {
-  profiler: "google",
-  seeder: "anthropic",
-  lock_auditor: "openai",
-  optimizer: "openai",
-  synthesizer: "anthropic",
-  cartographer: "anthropic",
-  repairer: "openai",
-};
+/** Lead provider per agent unless SP_LLM_ROUTING says otherwise. */
+const DEFAULT_ROUTING: Record<AgentRole, ProviderName> = { cartographer: "anthropic", repairer: "openai" };
 
 const PROVIDER_ALIASES: Record<string, ProviderName> = { google: "google", gemini: "google", openai: "openai", gpt: "openai", anthropic: "anthropic", claude: "anthropic", deepseek: "deepseek" };
 
-/** Parses "profiler=google,seeder=anthropic"; unknown agents or providers are ignored. */
+/** Parses "cartographer=google,repairer=anthropic"; unknown agents or providers are ignored. */
 export function parseRouting(spec: string): Record<AgentRole, ProviderName> {
   const routing = { ...DEFAULT_ROUTING };
   for (const pair of spec.split(/[,;\s]+/)) {
@@ -75,19 +62,15 @@ export interface ProviderModels {
 
 export interface LlmContext {
   enabled: boolean;
-  /** The request brought its own key (only that provider is used). */
-  byok: ProviderName | null;
   /** Configured providers, in ring order. */
   providers: ProviderModels[];
   routing: Record<AgentRole, ProviderName>;
   /**
    * What failed hard, with the reason: a provider ("google") or one of its models
-   * ("google:gemini-4-neon"). Skipped until the audit ends.
+   * ("google:gemini-4-neon"). Skipped until the check ends.
    */
   down: Map<string, string>;
   signal?: AbortSignal;
-  /** Called if a visitor's BYOK key is rejected with an auth error (401/403). */
-  onByokAuthFailed?: () => void;
 }
 
 export interface StructuredResult<T> {
@@ -118,7 +101,7 @@ export class LlmUnavailableError extends Error {
 
 export class LlmAbortedError extends Error {
   constructor() {
-    super("The audit was cancelled.");
+    super("The check was cancelled.");
     this.name = "LlmAbortedError";
   }
 }
@@ -134,8 +117,7 @@ const KEY_PATTERNS = [
 
 /**
  * Removes credentials from text that may reach logs or the UI: every key configured on this
- * server, and anything shaped like a provider or GitHub token. Visitor BYOK keys are never
- * persisted in process memory; every accepted BYOK prefix matches KEY_PATTERNS above.
+ * server, and anything shaped like a provider or GitHub token.
  */
 export function redact(text: string): string {
   let out = text;
@@ -144,30 +126,6 @@ export function redact(text: string): string {
   }
   for (const re of KEY_PATTERNS) out = out.replace(re, (m, p1) => (typeof p1 === "string" && m.startsWith(p1) ? `${p1}[redacted]` : "[redacted]"));
   return out;
-}
-
-/** Gemini keys: the classic "AIza…" form, and the "AQ.…" form Google issues for newer keys. */
-const GOOGLE_KEY = /^(?:AIza[0-9A-Za-z_\-]{30,120}|AQ\.[0-9A-Za-z_\-]{20,200})$/;
-/** Anthropic keys have a prefix of their own inside the "sk-" family. */
-const ANTHROPIC_KEY = /^sk-ant-[0-9A-Za-z_\-]{20,240}$/;
-/** OpenAI and DeepSeek keys share the "sk-" prefix, so the prefix alone cannot tell them apart. */
-const SK_KEY = /^sk-(?!ant-)[0-9A-Za-z_\-]{20,240}$/;
-
-/**
- * Provider of a user-supplied key. `hint` is the provider the client named (x-byok-provider);
- * without it the well-known prefix decides, and a plain "sk-" key is taken as OpenAI.
- */
-export function detectByokProvider(key: string, hint?: string | null): ProviderName | null {
-  const k = key.trim();
-  const named = hint ? PROVIDER_ALIASES[hint.trim().toLowerCase()] : undefined;
-  if (hint && !named) return null;
-  if (named === "google") return GOOGLE_KEY.test(k) ? "google" : null;
-  if (named === "anthropic") return ANTHROPIC_KEY.test(k) ? "anthropic" : null;
-  if (named) return SK_KEY.test(k) ? named : null;
-  if (GOOGLE_KEY.test(k)) return "google";
-  if (ANTHROPIC_KEY.test(k)) return "anthropic";
-  if (SK_KEY.test(k)) return "openai";
-  return null;
 }
 
 export function providerModels(name: ProviderName, apiKey: string): ProviderModels {
@@ -198,30 +156,18 @@ export function configuredProviders(): ProviderName[] {
   return config.llm.mode === "off" ? [] : PROVIDER_RING.filter((name) => !!serverKey(name));
 }
 
-/**
- * Model access for one audit. A BYOK request uses only its own provider, so a bogus key can
- * never draw on the server's quota (BYOK requests get a looser rate limit).
- */
-export function createLlmContext(opts: { byokKey?: string | null; byokProvider?: string | null; signal?: AbortSignal; onByokAuthFailed?: () => void } = {}): LlmContext {
-  const base = { routing: parseRouting(config.llm.routing), down: new Map<string, string>(), signal: opts.signal, onByokAuthFailed: opts.onByokAuthFailed };
-  const off: LlmContext = { ...base, enabled: false, byok: null, providers: [] };
-  if (config.llm.mode === "off") return off;
-  const byokKey = opts.byokKey?.trim();
-  if (byokKey) {
-    const provider = detectByokProvider(byokKey, opts.byokProvider);
-    if (!provider) return off;
-    return { ...base, enabled: true, byok: provider, providers: [providerModels(provider, byokKey)] };
-  }
+/** Model access for one check. Without a key, or with the models switched off, it is disabled. */
+export function createLlmContext(opts: { signal?: AbortSignal } = {}): LlmContext {
   const providers = configuredProviders().map((name) => providerModels(name, serverKey(name)!));
-  // Failures of the server's own keys seen by earlier audits and still cooling down.
-  for (const [key, c] of activeCooldowns()) base.down.set(key, c.why);
-  return { ...base, enabled: providers.length > 0, byok: null, providers };
+  // What failed for earlier checks and is still cooling down.
+  const down = new Map(activeCooldowns().map(([key, c]) => [key, c.why]));
+  return { enabled: providers.length > 0, providers, routing: parseRouting(config.llm.routing), down, signal: opts.signal };
 }
 
 /**
- * Failures of the server's keys remembered across audits: key as in `LlmContext.down`. A model
- * out of quota fails the same way for the next audit, so that audit skips it instead of paying
- * for the failed call again; when the time is up the model gets a new chance.
+ * Failures remembered across checks: key as in `LlmContext.down`. A model out of quota fails the
+ * same way for the next check, so that check skips it instead of paying for the failed call
+ * again; when the time is up the model gets a new chance.
  */
 const cooldowns = new Map<string, { until: number; why: string }>();
 
@@ -342,9 +288,9 @@ function callSettings(ref: ModelRef): Pick<Parameters<typeof generateText>[0], "
   // counts toward the output limit. Low effort keeps the call inside its timeout; the higher limit
   // keeps the thinking from cutting the answer off.
   if (ref.provider === "anthropic") return { maxOutputTokens: 16_000, providerOptions: { anthropic: { effort: "low" } } };
-  // DeepSeek V4 thinks by default, and a thinking deepseek-v4-pro took 60 s on the optimizer's
-  // prompt: twice the per-call timeout, so it never answered. Thinking is switched off on both
-  // tiers; the answer is checked by the agent and measured by the gates either way.
+  // DeepSeek V4 thinks by default, and a thinking deepseek-v4-pro took twice the per-call timeout,
+  // so it never answered. Thinking is switched off on both tiers; the answer is checked by the
+  // agent and proven by the gates either way.
   return { temperature: 0.2, providerOptions: { deepseek: { thinking: { type: "disabled" } } } };
 }
 
@@ -352,7 +298,7 @@ export interface StructuredRequest<S extends z.ZodType, T> {
   tier: Tier;
   /** The agent asking: decides which provider leads. */
   role?: AgentRole;
-  /** Moves the lead along the ring (iteration − 1 for retries). */
+  /** Moves the lead along the ring (attempt minus one for retries). */
   rotation?: number;
   schema: S;
   name: string;
@@ -374,9 +320,9 @@ export interface StructuredRequest<S extends z.ZodType, T> {
 export async function generateStructured<S extends z.ZodType, T = z.infer<S>>(ctx: LlmContext, req: StructuredRequest<S, T>): Promise<StructuredResult<T>> {
   const candidates = () => (ctx.enabled ? modelChain(ctx, req.tier, req.role, req.rotation) : []);
   if (!candidates().length) {
-    throw new LlmUnavailableError(ctx.enabled ? [...ctx.down].map(([target, why]) => `${downLabel(target)} skipped for this audit: ${why}`) : []);
+    throw new LlmUnavailableError(ctx.enabled ? [...ctx.down].map(([target, why]) => `${downLabel(target)} skipped for this check: ${why}`) : []);
   }
-  // The lead is known to be down (earlier in this audit, or remembered from a recent one).
+  // The lead is known to be down (earlier in this check, or remembered from a recent one).
   const lead = intendedLead(ctx, req.tier, req.role, req.rotation);
   const leadWhy = lead ? (ctx.down.get(lead.provider) ?? ctx.down.get(modelKey(lead))) : undefined;
   const leadSkipped = lead && leadWhy ? `${lead.modelId}: ${leadWhy}` : undefined;
@@ -417,9 +363,7 @@ export async function generateStructured<S extends z.ZodType, T = z.infer<S>>(ct
       if (outage) {
         const target = outage.scope === "provider" ? ref.provider : modelKey(ref);
         ctx.down.set(target, why);
-        // Only the server's own keys are remembered: a visitor's key says nothing about them.
-        if (!ctx.byok) cooldowns.set(target, { until: Date.now() + outage.cooldownMs, why });
-        else if (outage.cooldownMs === COOLDOWN_MS.auth) ctx.onByokAuthFailed?.();
+        cooldowns.set(target, { until: Date.now() + outage.cooldownMs, why });
       }
       continue;
     }
@@ -457,9 +401,4 @@ export async function generateStructured<S extends z.ZodType, T = z.infer<S>>(ct
 function downLabel(target: string): string {
   const [provider, model] = target.split(":");
   return model ?? PROVIDER_LABELS[provider as ProviderName] ?? target;
-}
-
-/** The model that would answer first for an agent (for headers and health). */
-export function modelLabel(ctx: LlmContext, tier: Tier, role?: AgentRole): string {
-  return modelChain(ctx, tier, role)[0]?.modelId ?? "deterministic-engine";
 }

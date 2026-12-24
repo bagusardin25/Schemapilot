@@ -1,4 +1,4 @@
-import { quoteIdent } from "../sql/ast";
+import { quoteIdent } from "../sql/quote";
 import { readCatalog } from "./catalog";
 import { findLeaks } from "./findings";
 import { expected } from "./intent";

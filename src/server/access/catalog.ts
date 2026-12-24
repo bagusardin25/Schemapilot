@@ -1,6 +1,6 @@
-import { introspect, type ColumnInfo } from "../engine/introspect";
+import { introspect, type ColumnInfo } from "./introspect";
 import type { Sandbox } from "../sandbox/client";
-import { quoteIdent } from "../sql/ast";
+import { quoteIdent } from "../sql/quote";
 import type { AccessCatalog, OwnerPath, PolicyInfo, Relation } from "./types";
 
 /** Column names that hold the person a row belongs to, most telling first. */
@@ -142,7 +142,7 @@ function findOwners(relations: Relation[]): string[] {
 
 /** Tables and views the API can reach, with their rules, grants and owners. */
 export async function readCatalog(sb: Sandbox): Promise<AccessCatalog> {
-  const [cat, rels, pols, privs] = await Promise.all([
+  const [tables, rels, pols, privs] = await Promise.all([
     introspect(sb),
     sb.query<{ name: string; kind: string; rls: boolean; invoker: boolean; def: string | null }>(
       `SELECT c.relname::text AS name, c.relkind::text AS kind, c.relrowsecurity AS rls,
@@ -191,15 +191,15 @@ export async function readCatalog(sb: Sandbox): Promise<AccessCatalog> {
     const mask = triggers.rows.filter((t) => t.table === table).reduce((m, t) => m | t.type, 0);
     return ([["add", 4], ["delete", 8], ["change", 16]] as const).filter(([, bit]) => mask & bit).map(([op]) => op);
   };
-  const viewColumns = await sb.query<{ table: string; num: number; name: string; type: string; base: string; category: string }>(
-    `SELECT c.relname::text AS "table", a.attnum::int AS num, a.attname::text AS name, format_type(a.atttypid, a.atttypmod) AS type, t.typname::text AS base, t.typcategory::text AS category
+  const viewColumns = await sb.query<{ table: string; name: string; type: string; base: string; category: string }>(
+    `SELECT c.relname::text AS "table", a.attname::text AS name, format_type(a.atttypid, a.atttypmod) AS type, t.typname::text AS base, t.typcategory::text AS category
        FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 JOIN pg_type t ON t.oid = a.atttypid
       WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('v', 'm') ORDER BY 1, 2`
   );
 
   const relations: Relation[] = [];
   for (const r of rels.rows) {
-    const table = cat.tables.find((t) => t.schema === "public" && t.name === r.name);
+    const table = tables.find((t) => t.name === r.name);
     const isView = r.kind === "v" || r.kind === "m";
     if (!table && !isView) continue;
     const grant = (role: "anon" | "authenticated") => {
@@ -219,7 +219,7 @@ export async function readCatalog(sb: Sandbox): Promise<AccessCatalog> {
         table?.columns ??
         viewColumns.rows
           .filter((c) => c.table === r.name)
-          .map((c) => ({ num: c.num, name: c.name, type: c.type, baseType: c.base, category: c.category, notNull: false, defaultExpr: null, identity: "", generated: "", maxLength: null, numericScale: null })),
+          .map((c) => ({ name: c.name, type: c.type, baseType: c.base, category: c.category, notNull: false, defaultExpr: null, identity: "", generated: "", maxLength: null })),
       constraints: table?.constraints ?? [],
       primaryKey: table?.constraints.find((k) => k.type === "p")?.columns ?? [],
       rls: r.rls,
@@ -229,7 +229,7 @@ export async function readCatalog(sb: Sandbox): Promise<AccessCatalog> {
       viewDef: r.def ?? undefined,
       acl: acl.rows.filter((a) => a.table === r.name).map(({ role, privilege, column }) => ({ role, privilege, column })),
       userColumns: [],
-      uniqueColumns: [...new Set((table?.indexes ?? []).filter((i) => i.unique).flatMap((i) => i.columns))],
+      uniqueColumns: table?.uniqueColumns ?? [],
       beforeTriggers: beforeTriggers(r.name),
     });
   }

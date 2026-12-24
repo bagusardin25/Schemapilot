@@ -1,5 +1,5 @@
 import type { Sandbox } from "../sandbox/client";
-import { quoteIdent } from "../sql/ast";
+import { quoteIdent } from "../sql/quote";
 import { splitStatements } from "../sql/parser";
 import { readCatalog, teamOf } from "./catalog";
 import { findLeaks } from "./findings";

@@ -1,4 +1,4 @@
-import type { ColumnInfo, ConstraintInfo } from "../engine/introspect";
+import type { ColumnInfo, ConstraintInfo } from "./introspect";
 
 /**
  * The access check rebuilds a Supabase project in a throwaway PostgreSQL, fills it with two

@@ -1,6 +1,6 @@
-import type { ColumnInfo } from "../engine/introspect";
+import type { ColumnInfo } from "./introspect";
 import type { Sandbox } from "../sandbox/client";
-import { quoteIdent } from "../sql/ast";
+import { quoteIdent } from "../sql/quote";
 import { PEOPLE } from "./supabase-shim";
 import type { AccessCatalog, Relation } from "./types";
 

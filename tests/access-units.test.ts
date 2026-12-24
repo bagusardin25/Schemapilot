@@ -79,7 +79,7 @@ function modelThatWrites(rules: string[] | Record<string, string[]>, judged: { t
     },
   });
   const ref = { provider: "openai" as const, modelId: "mock", model };
-  return { enabled: true, byok: null, providers: [{ name: "openai", fast: ref, reasoning: ref }], routing: parseRouting(""), down: new Map() };
+  return { enabled: true, providers: [{ name: "openai", fast: ref, reasoning: ref }], routing: parseRouting(""), down: new Map() };
 }
 
 const ORDERS = [{ path: "1.sql", sql: "CREATE TABLE orders (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL REFERENCES auth.users(id), email text);" }];

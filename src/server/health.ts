@@ -30,7 +30,7 @@ export async function probePglite(force = false): Promise<PgliteProbe> {
   const age = st.at ? Date.now() - st.at : Infinity;
   if (st.last && (age < MIN_INTERVAL_MS || (!force && age < FRESH_MS))) return st.last;
   // Never add a sandbox while checks already use every slot.
-  if (sandboxQueue().active >= config.maxConcurrentAudits) return st.last ?? { status: "busy" };
+  if (sandboxQueue().active >= config.maxConcurrentChecks) return st.last ?? { status: "busy" };
 
   st.inflight = (async (): Promise<PgliteProbe> => {
     const t0 = performance.now();
@@ -62,7 +62,7 @@ export async function probePglite(force = false): Promise<PgliteProbe> {
 async function probeParser(): Promise<{ status: "ok" | "error"; ms: number; error?: string }> {
   const t0 = performance.now();
   try {
-    await splitStatements("select 1;", "health");
+    await splitStatements("select 1;");
     return { status: "ok", ms: Math.round(performance.now() - t0) };
   } catch (e) {
     return { status: "error", ms: Math.round(performance.now() - t0), error: (e as Error)?.message?.slice(0, 200) };
@@ -102,17 +102,15 @@ export async function healthSnapshot(opts: { deep?: boolean } = {}) {
       /** Lead provider per agent; the other configured providers back it up in ring order. */
       routing,
       ring: PROVIDER_RING,
-      byok: llm.mode !== "off",
-      deterministicFallback: true,
       /** Providers or models the server's keys recently failed on hard; checks skip them until `retryInSec` is up. */
       resting: coolingDown().map((c) => ({ ...c, why: redact(c.why) })),
     },
-    queue: { active: queue.active, queued: queue.queued, maxConcurrent: config.maxConcurrentAudits, maxQueued: config.maxQueuedAudits },
+    queue: { active: queue.active, queued: queue.queued, maxConcurrent: config.maxConcurrentChecks, maxQueued: config.maxQueuedChecks },
     sandboxes: { ...sandboxStats },
     limits: {
       checksPerHourPerIp: config.checksPerHour,
-      aiChecksPerHourPerIp: config.rateLimitPerHour,
-      checkTimeoutSec: Math.round(config.auditTimeoutMs / 1000),
+      aiChecksPerHourPerIp: config.aiChecksPerHour,
+      checkTimeoutSec: Math.round(config.checkTimeoutMs / 1000),
     },
   };
 }

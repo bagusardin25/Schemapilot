@@ -19,7 +19,7 @@ const nextConfig: NextConfig = {
       "./node_modules/@electric-sql/pglite/dist/**/*",
     ],
   },
-  // Addresses of the pages before the access check replaced the migration audit.
+  // Addresses from before this became an access check.
   async redirects() {
     return [
       { source: "/playground", destination: "/check", permanent: false },

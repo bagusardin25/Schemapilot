@@ -20,7 +20,7 @@ class SandboxQueue {
   }
 
   hasRoom(): boolean {
-    return this.active < config.maxConcurrentAudits || this.waiting.length < config.maxQueuedAudits;
+    return this.active < config.maxConcurrentChecks || this.waiting.length < config.maxQueuedChecks;
   }
 
   enqueue(who: Queued, task: () => Promise<void>): void {
@@ -33,7 +33,7 @@ class SandboxQueue {
           this.next();
         });
     };
-    if (this.active < config.maxConcurrentAudits) start();
+    if (this.active < config.maxConcurrentChecks) start();
     else {
       this.waiting.push({ who, start });
       this.announce();

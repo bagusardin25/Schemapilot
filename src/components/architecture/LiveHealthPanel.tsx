@@ -21,7 +21,6 @@ interface HealthSnapshot {
     mode: "auto" | "off";
     active: boolean;
     providers: Record<ProviderId, { configured: boolean; fast: string; reasoning: string; leads: string[] }>;
-    byok: boolean;
     /** Providers or models the server's keys failed on hard and checks are skipping for now. */
     resting?: { target: string; why: string; retryInSec: number }[];
   };

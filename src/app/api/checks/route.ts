@@ -78,16 +78,16 @@ export async function POST(req: Request) {
   }
 
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(new Error(`The check took longer than ${Math.round(config.auditTimeoutMs / 1000)} seconds and was stopped.`)), config.auditTimeoutMs);
+  const timer = setTimeout(() => abort.abort(new Error(`The check took longer than ${Math.round(config.checkTimeoutMs / 1000)} seconds and was stopped.`)), config.checkTimeoutMs);
   timer.unref?.();
   const { stream, send, close } = openEventStream<CheckStreamEvent>(req.signal, () => abort.abort(new Error("The client disconnected.")));
 
   let llm = createLlmContext({ signal: abort.signal });
   let aiNote: string | undefined;
   if (!llm.enabled) aiNote = "No AI model is configured here, so the rule engine does the work.";
-  else if (!limiter("checks-ai").take(ip, config.rateLimitPerHour).ok) {
+  else if (!limiter("checks-ai").take(ip, config.aiChecksPerHour).ok) {
     llm = { ...llm, enabled: false, providers: [] };
-    aiNote = `The AI models are limited to ${config.rateLimitPerHour} checks per hour, so the rule engine takes this one.`;
+    aiNote = `The AI models are limited to ${config.aiChecksPerHour} checks per hour, so the rule engine takes this one.`;
   }
 
   const id = randomBytes(9).toString("base64url");

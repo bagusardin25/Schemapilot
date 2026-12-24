@@ -34,7 +34,7 @@ const QUESTIONS: { q: string; a: ReactNode }[] = [
   },
   {
     q: "What does it cost?",
-    a: `Nothing here, and there is no login. The limit is ${config.checksPerHour} checks per hour; the first ${config.rateLimitPerHour} use AI models, the rest run on the rule engine. The three tests are the same for both.`,
+    a: `Nothing here, and there is no login. The limit is ${config.checksPerHour} checks per hour; the first ${config.aiChecksPerHour} use AI models, the rest run on the rule engine. The three tests are the same for both.`,
   },
 ];
 

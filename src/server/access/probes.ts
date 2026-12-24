@@ -1,5 +1,5 @@
 import type { Sandbox } from "../sandbox/client";
-import { quoteIdent } from "../sql/ast";
+import { quoteIdent } from "../sql/quote";
 import { appliesTo, covers } from "./intent";
 import { checkList, POWERFUL, type Population, type SeededRow } from "./populate";
 import { PEOPLE } from "./supabase-shim";
@@ -252,6 +252,3 @@ async function nameDoors(sb: Sandbox, cat: AccessCatalog, results: ProbeResult[]
     if (Number(answers[i].rows) > 0) a.x.through!.push(a.name);
   });
 }
-
-export const resultFor = (results: ProbeResult[], q: { actor: Actor; op: Op; table: string; state?: "default" | "published" }) =>
-  results.find((r) => r.actor === q.actor && r.op === q.op && r.table === q.table && r.state === (q.state ?? "default") && !r.promote && !r.join);

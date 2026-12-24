@@ -64,7 +64,7 @@ const SECTIONS = [
     specs: [
       ["Not covered", "Database functions called over the API, storage buckets, Edge Functions, and differences between the migrations and the live database."],
       ["Not kept", "Reports describe open doors, so the server does not store them. They stay in the browser that ran the check."],
-      ["Shared fairly", `${config.checksPerHour} checks per hour and visitor, the first ${config.rateLimitPerHour} with AI models. ${config.maxConcurrentAudits} run at a time, ${config.maxQueuedAudits} more can wait. A check stops after ${Math.round(config.auditTimeoutMs / 1000)} seconds.`],
+      ["Shared fairly", `${config.checksPerHour} checks per hour and visitor, the first ${config.aiChecksPerHour} with AI models. ${config.maxConcurrentChecks} run at a time, ${config.maxQueuedChecks} more can wait. A check stops after ${Math.round(config.checkTimeoutMs / 1000)} seconds.`],
     ],
   },
 ] satisfies { id: string; nav: string; title: string; body: string; specs: [string, string][] }[];
