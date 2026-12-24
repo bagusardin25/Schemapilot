@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cellOf, headlineOf, openQuestions, rerunHref, sortTables, type CheckReport } from "../src/lib/checks";
+import { answersFrom, cellOf, headlineOf, openQuestions, rerunHref, settledQuestions, sortTables, type CheckReport } from "../src/lib/checks";
 import { SAMPLES } from "../src/lib/samples";
 import { RECORDED } from "../src/lib/samples/recorded";
 import { POST } from "../src/app/api/checks/route";
@@ -42,10 +42,14 @@ test("a repaired view shows people their own rows, and self-promotion has its ow
   assert.deepEqual(cellOf(profiles, "change", "after", shop.findings), { label: "Owner only", verdict: "fine" });
 });
 
-test("a question the fix settles on the way is no longer asked", () => {
+test("what the fix settles on the way is asked again only where the app may have used it", () => {
   const open = openQuestions(team).map((f) => f.table);
   assert.ok(open.includes("clients"));
-  assert.ok(!open.includes("api_keys"));
+  assert.ok(!open.includes("bank_accounts"));
+  assert.ok(team.findings.some((f) => f.table === "bank_accounts" && !f.sure && f.fixed));
+  assert.deepEqual(settledQuestions(team), []);
+  const shop = { ...team, tables: team.tables.map((t) => (t.table === "bank_accounts" ? { ...t, class: "public" as const } : t)) };
+  assert.deepEqual(settledQuestions(shop).map((f) => f.table), ["bank_accounts"]);
   assert.equal(cellOf(table(team, "clients"), "read", "after", team.findings)?.verdict, "ask");
 });
 
@@ -57,13 +61,20 @@ test("problem tables come first and the headline counts them", () => {
   assert.match(headlineOf(clinic).text, /^None of them even needs an account\./);
   assert.equal(headlineOf({ ...shop, status: "clean", findings: [] }).tone, "ok");
   assert.equal(headlineOf({ ...shop, status: "not_fixed" }).tone, "bad");
+  assert.match(headlineOf({ ...shop, status: "clean", findings: [], accepted: [{ id: "a:leak", title: "" }] }).text, /except what you left open on purpose/);
 });
 
 test("a report links back to its own input, and pasted SQL cannot be loaded again", () => {
   assert.equal(rerunHref(shop), "/check?sample=online-shop&autorun=1");
-  assert.equal(rerunHref(shop, "open"), "/check?sample=online-shop&signup=open&autorun=1");
+  assert.equal(rerunHref(shop, { signup: "open" }), "/check?sample=online-shop&signup=open&autorun=1");
   assert.equal(rerunHref({ ...shop, source: { kind: "repo", repo: "a/b", sha: "0", folder: "supabase/migrations", files: 1, warnings: [] } }), "/check?repo=https%3A%2F%2Fgithub.com%2Fa%2Fb&autorun=1");
   assert.equal(rerunHref({ ...shop, source: { kind: "paste", files: 1 } }), null);
+  // Answers name open tables, so they stay behind the #, where no server sees them.
+  const link = rerunHref(shop, { answers: { "notes:leak": "close", "teams:join": "keep" } })!;
+  assert.doesNotMatch(link.split("#")[0], /notes|teams/);
+  assert.deepEqual(answersFrom(`#${link.split("#")[1]}`), { "notes:leak": "close", "teams:join": "keep" });
+  assert.deepEqual(answersFrom("#faq"), {});
+  assert.deepEqual(answersFrom("#notes%3Aleak=drop&x=close"), {});
 });
 
 test("POST /api/checks refuses bad input before any sandbox starts", async () => {
@@ -77,6 +88,7 @@ test("POST /api/checks refuses bad input before any sandbox starts", async () =>
     [{ sample: "nope" }, 404, "unknown_sample"],
     [{ sql: "x".repeat(1_000_001) }, 413, "input_too_large"],
     [{ sample: "online-shop", signup: "maybe" }, 400, "invalid_request"],
+    [{ sample: "online-shop", answers: { "orders:leak": "whatever" } }, 400, "invalid_request"],
   ];
   for (const [body, status, want] of cases) {
     const res = await post(body);

@@ -14,6 +14,8 @@ import { parseArgs } from "node:util";
 const HELP = `Usage: npm run check:access -- (--repo <github-url> | --dir <folder> | --file <file.sql>) [options]
 
   --signup open|closed   Can anybody create an account? Settles questions about signed-in users.
+  --close <id>           This open door is a mistake: close it. For example notes:leak. Repeatable.
+  --keep <id>            This door is open on purpose. Repeatable.
   --llm                  Let the configured models judge and repair (default: rules only)
   --out-sql <path>       Write the proven fix as a migration
   --out-rollback <path>  Write the SQL that undoes it
@@ -27,6 +29,8 @@ async function main(): Promise<number> {
       dir: { type: "string" },
       file: { type: "string" },
       signup: { type: "string" },
+      close: { type: "string", multiple: true },
+      keep: { type: "string", multiple: true },
       llm: { type: "boolean" },
       "out-sql": { type: "string" },
       "out-rollback": { type: "string" },
@@ -57,6 +61,7 @@ async function main(): Promise<number> {
 
   const report = await runAccessCheck(files, createLlmContext(), {
     openSignup: values.signup ? values.signup === "open" : undefined,
+    answers: Object.fromEntries([...(values.close ?? []).map((id) => [id, "close"] as const), ...(values.keep ?? []).map((id) => [id, "keep"] as const)]),
     onEvent: (e) => {
       if (e.type === "note") console.error(`${e.agent.padEnd(12)} ${e.message}${e.model ? ` [${e.model}]` : ""}`);
       if (e.type === "gates") for (const g of e.gates) console.error(`${g.passed ? "  PASS" : "  FAIL"} ${g.gate}: ${g.reason}`);
@@ -68,7 +73,7 @@ async function main(): Promise<number> {
   console.log(`\n${report.status.replace(/_/g, " ").toUpperCase()} · ${report.stats.tables} tables · ${report.stats.attempts} attempts · ${(report.stats.durationMs / 1000).toFixed(1)} s`);
   for (const f of proven) console.log(`\n[${f.severity}]${f.fixed ? " fixed" : ""} ${f.title}\n  ${f.cause}`);
   if (questions.length) console.log(`\nQuestions only you can answer:`);
-  for (const f of questions) console.log(`  - ${f.title} ${f.question === "signup" ? "Can anybody create an account?" : "Is that intended?"}`);
+  for (const f of questions) console.log(`  - ${f.title} ${f.question === "signup" ? "Can anybody create an account? (--signup)" : `Is that intended? (--close or --keep ${f.id})`}`);
   for (const b of report.broken) console.log(`\n[broken rule] ${b.error} (${b.tables.join(", ")})`);
   for (const c of report.appChanges) console.log(`\n[app change] ${c}`);
 

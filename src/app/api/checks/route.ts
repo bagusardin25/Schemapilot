@@ -23,6 +23,7 @@ const Body = z
     sample: z.string().trim().min(1).max(60).optional(),
     sql: z.string().optional(),
     signup: z.enum(["open", "closed"]).optional(),
+    answers: z.record(z.string().max(200), z.enum(["close", "keep"])).optional(),
   })
   .refine((b) => [b.repo, b.sample, b.sql?.trim()].filter(Boolean).length === 1, { message: "Send exactly one of repo, sample or sql." });
 
@@ -47,7 +48,8 @@ async function load(input: z.infer<typeof Body>): Promise<Loaded> {
 /**
  * POST /api/checks: rebuilds a Supabase project in a throwaway database, breaks in, writes the
  * fix and proves it. Body: exactly one of `repo` (a public GitHub URL), `sample` or `sql`, plus
- * an optional `signup` ("open" | "closed").
+ * what the developer knows: `signup` ("open" | "closed") and `answers`, which says about open
+ * doors of an earlier run whether to "close" or "keep" them, for example {"notes:leak": "close"}.
  *
  * The response is the check itself, as server-sent events that end with `done` (which carries
  * the report) or `error`. Closing the connection cancels it. The report describes somebody's
@@ -129,6 +131,7 @@ export async function POST(req: Request) {
       try {
         const report = await runAccessCheck(loaded.files, llm, {
           openSignup: input.signup ? input.signup === "open" : undefined,
+          answers: input.answers,
           signal: abort.signal,
           onEvent: (e) => {
             if (e.type === "note") {
@@ -138,7 +141,7 @@ export async function POST(req: Request) {
             if (e.type !== "stage" || e.stage !== "done") send(e);
           },
         });
-        const full: CheckReport = toCheckReport(report, { id, title: loaded.title, source: loaded.source, activity, signup: input.signup });
+        const full: CheckReport = toCheckReport(report, { id, title: loaded.title, source: loaded.source, activity, signup: input.signup, answers: input.answers });
         send({ type: "done", report: full });
       } catch (e) {
         fail(e);

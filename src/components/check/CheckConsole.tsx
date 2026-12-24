@@ -4,10 +4,11 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowRight, Check, Square, TriangleAlert } from "lucide-react";
-import { MAX_PASTE_BYTES, type CheckRequest, type RunStage } from "@/lib/checks";
+import { answersFrom, MAX_PASTE_BYTES, type CheckRequest, type RunStage, type Signup } from "@/lib/checks";
 import { cn } from "@/lib/utils";
 import { ActivityList } from "./ActivityList";
 import { CheckReportView, Gates } from "./CheckReportView";
+import { Choice } from "./Choice";
 import { ProjectForm } from "./ProjectForm";
 import { useCheck, type CheckState } from "./useCheck";
 
@@ -57,8 +58,10 @@ export function CheckConsole({ samples }: { samples: SampleCard[] }) {
     const answer = q.get("signup");
     if (q.get("autorun") !== "1" || !(repo || sample)) return;
     const timer = setTimeout(() => {
-      const request: CheckRequest = { ...(sample ? { sample } : { repo }), signup: answer === "open" || answer === "closed" ? answer : undefined };
+      const request: CheckRequest = { ...(sample ? { sample } : { repo }), signup: answer === "open" || answer === "closed" ? answer : undefined, answers: answersFrom(window.location.hash) };
       remember(request);
+      // A link that carries answers has a #, and there is nothing by that name to scroll to.
+      top.current?.scrollIntoView({ block: "start", behavior: "instant" });
       void start(request);
     }, 0);
     return () => clearTimeout(timer);
@@ -79,7 +82,7 @@ export function CheckConsole({ samples }: { samples: SampleCard[] }) {
         state.report && (
           <CheckReportView
             report={state.report}
-            onAnswer={(signup) => state.request && run({ ...state.request, signup })}
+            onAnswer={(said) => state.request && run({ ...state.request, signup: said.signup, answers: said.answers })}
             actions={
               <>
                 {state.saved && (
@@ -100,7 +103,7 @@ export function CheckConsole({ samples }: { samples: SampleCard[] }) {
 }
 
 function Start({ samples, initialRepo, error, onRun }: { samples: SampleCard[]; initialRepo: string; error: string | null; onRun: (r: CheckRequest) => void }) {
-  const [signup, setSignup] = useState<"" | "open" | "closed">("");
+  const [signup, setSignup] = useState<"" | Signup>("");
   const answer = signup || undefined;
   return (
     <div className="mx-auto max-w-3xl">
@@ -120,26 +123,17 @@ function Start({ samples, initialRepo, error, onRun }: { samples: SampleCard[]; 
 
       <fieldset className="mt-5">
         <legend className="text-sm text-fg">Can anybody create an account in this app?</legend>
-        <div className="mt-2.5 flex flex-wrap gap-2">
-          {(
-            [
-              ["", "Not sure"],
-              ["open", "Yes"],
-              ["closed", "No, invitation only"],
-            ] as const
-          ).map(([value, label]) => (
-            <label
-              key={label}
-              className={cn(
-                "inline-flex min-h-10 cursor-pointer items-center rounded-lg border px-3.5 text-[13px] transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus",
-                signup === value ? "border-fg/50 bg-fg/[0.07] font-medium text-fg" : "border-line-strong text-fg-muted hover:text-fg"
-              )}
-            >
-              <input type="radio" name="signup" value={value} checked={signup === value} onChange={() => setSignup(value)} className="sr-only" />
-              {label}
-            </label>
-          ))}
-        </div>
+        <Choice
+          name="signup"
+          className="mt-2.5"
+          value={signup}
+          onChange={setSignup}
+          options={[
+            { value: "", label: "Not sure" },
+            { value: "open", label: "Yes" },
+            { value: "closed", label: "No, invitation only" },
+          ]}
+        />
       </fieldset>
 
       <PasteSql onRun={(sql) => onRun({ sql, signup: answer })} />

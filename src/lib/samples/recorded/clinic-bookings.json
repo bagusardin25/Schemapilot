@@ -18,14 +18,14 @@
   {
    "agent": "Intruder",
    "message": "Tried 80 requests as five different people; 18 got through as a visitor or a stranger.",
-   "ms": 70
+   "ms": 45
   },
   {
    "agent": "Cartographer",
    "model": "claude-haiku-5-5",
-   "ms": 3346,
+   "ms": 2745,
    "message": "Decided what 3 reachable tables are for.",
-   "detail": "doctors: public. Doctor profiles with name, specialty and bio are meant to be shown to everybody, and the rule explicitly allows anyone to view them.\nmedical_records: personal. Diagnoses, prescriptions and allergies belong to one patient, identified by patient_id, so only that patient should read them. Row Level Security is off, so this needs fixing.\npayments: personal. Each payment belongs to one patient, and the rule restricts reading to the patient's own rows. The service role rule is for the backend and is not public access."
+   "detail": "doctors: public. Doctor profiles are meant to be shown to everybody, and the rule that anyone can view them was written on purpose.\nmedical_records: personal. Each record belongs to one patient and holds diagnoses and prescriptions, so only that patient should read it; row security is off, which is a serious problem.\npayments: personal. Each payment belongs to one patient, and the rule limits reading to the owner; the service role rule is for the server and is not a public exposure."
   },
   {
    "agent": "Judge",
@@ -34,12 +34,12 @@
   {
    "agent": "Repairer",
    "model": "claude-haiku-5-5",
-   "ms": 7666,
+   "ms": 10315,
    "message": "Wrote new rules for medical_records, payments.",
-   "detail": "ALTER TABLE public.medical_records ENABLE ROW LEVEL SECURITY;\nCREATE POLICY \"Patients can view own medical records\" ON public.medical_records FOR SELECT TO authenticated USING ((SELECT auth.uid()) = patient_id);\nCREATE POLICY \"Patients can add own medical records\" ON public.medical_records FOR INSERT TO authenticated WITH CHECK ((SELECT auth.uid()) = patient_id);\nCREATE POLICY \"Patients can change own medical records\" ON public.medical_records FOR UPDATE TO authenticated USING ((SELECT auth.uid()) = patient_id) WITH CHECK ((SELECT auth.uid()) = patient_id);\nCREATE POLICY \"Patients can delete own medical records\" ON public.medical_records FOR DELETE TO authenticated USING ((SELECT auth.uid()) = patient_id);\nALTER POLICY \"Service role can manage payments\" ON public.payments TO service_role;"
+   "detail": "ALTER TABLE public.medical_records ENABLE ROW LEVEL SECURITY;\nCREATE POLICY \"Patients can read own medical records\" ON public.medical_records FOR SELECT TO authenticated USING ((SELECT auth.uid()) = patient_id);\nCREATE POLICY \"Patients can add own medical records\" ON public.medical_records FOR INSERT TO authenticated WITH CHECK ((SELECT auth.uid()) = patient_id);\nCREATE POLICY \"Patients can change own medical records\" ON public.medical_records FOR UPDATE TO authenticated USING ((SELECT auth.uid()) = patient_id) WITH CHECK ((SELECT auth.uid()) = patient_id);\nCREATE POLICY \"Patients can delete own medical records\" ON public.medical_records FOR DELETE TO authenticated USING ((SELECT auth.uid()) = patient_id);\nALTER POLICY \"Service role can manage payments\" ON public.payments TO service_role;\nREVOKE SELECT ON public.payments FROM anon, authenticated;\nGRANT SELECT (id, patient_id, appointment_id, amount_cents, status, created_at) ON public.payments TO anon, authenticated;"
   }
  ],
- "createdAt": "2026-12-24T00:13:55.909Z",
+ "createdAt": "2026-12-24T03:09:36.377Z",
  "status": "fixed",
  "tables": [
   {
@@ -120,7 +120,7 @@
    "table": "doctors",
    "kind": "table",
    "class": "public",
-   "reason": "Doctor profiles with name, specialty and bio are meant to be shown to everybody, and the rule explicitly allows anyone to view them.",
+   "reason": "Doctor profiles are meant to be shown to everybody, and the rule that anyone can view them was written on purpose.",
    "sure": true,
    "sensitive": [],
    "visitor": {
@@ -194,7 +194,7 @@
    "table": "medical_records",
    "kind": "table",
    "class": "personal",
-   "reason": "Diagnoses, prescriptions and allergies belong to one patient, identified by patient_id, so only that patient should read them. Row Level Security is off, so this needs fixing.",
+   "reason": "Each record belongs to one patient and holds diagnoses and prescriptions, so only that patient should read it; row security is off, which is a serious problem.",
    "sure": true,
    "sensitive": [
     "diagnosis",
@@ -272,7 +272,7 @@
    "table": "payments",
    "kind": "table",
    "class": "personal",
-   "reason": "Each payment belongs to one patient, and the rule restricts reading to the patient's own rows. The service role rule is for the backend and is not public access.",
+   "reason": "Each payment belongs to one patient, and the rule limits reading to the owner; the service role rule is for the server and is not a public exposure.",
    "sure": true,
    "sensitive": [
     "card_last4"
@@ -451,17 +451,17 @@
    "breakIn": {
     "actor": "visitor",
     "op": "read",
-    "sql": "select * from medical_records where id = '28204d51-…'",
+    "sql": "select * from medical_records where id = '17697312-…'",
     "before": {
      "rows": 1,
      "row": {
-      "id": "28204d51-3bec-4925-9799-9aea09d47b16",
+      "id": "17697312-91ca-4c4c-9deb-a8e857dc5702",
       "allergies": "Penicillin",
       "diagnosis": "Type 2 diabetes",
-      "created_at": "2026-12-24T00:13:44.404+00:00",
+      "created_at": "2026-12-24T03:09:21.026+00:00",
       "patient_id": "a11ce000-0000-4000-8000-00000000000a",
       "prescription": "Metformin 500 mg",
-      "appointment_id": "04f1e41d-5838-4b31-8132-5140c8f4cac6"
+      "appointment_id": "aa2a5a43-214e-4ef4-a7c6-5874ffffeda8"
      }
     },
     "after": {
@@ -498,7 +498,7 @@
    "breakIn": {
     "actor": "visitor",
     "op": "change",
-    "sql": "update medical_records set diagnosis = … where id = '28204d51-…'",
+    "sql": "update medical_records set diagnosis = … where id = '17697312-…'",
     "before": {
      "rows": 1,
      "row": null
@@ -530,7 +530,6 @@
     "card_last4"
    ],
    "policies": [
-    "Patients can view own payments",
     "Service role can manage payments"
    ],
    "sure": true,
@@ -539,17 +538,17 @@
    "breakIn": {
     "actor": "visitor",
     "op": "read",
-    "sql": "select * from payments where id = '4bde39c2-…'",
+    "sql": "select * from payments where id = '39433052-…'",
     "before": {
      "rows": 1,
      "row": {
-      "id": "4bde39c2-0afc-4f6a-a81a-b6a3355ae7e0",
+      "id": "39433052-f7be-4c76-824a-bcc48b27ab7f",
       "status": "pending",
       "card_last4": "4242",
-      "created_at": "2026-12-24T00:13:44.412+00:00",
+      "created_at": "2026-12-24T03:09:21.03+00:00",
       "patient_id": "a11ce000-0000-4000-8000-00000000000a",
       "amount_cents": 250,
-      "appointment_id": "04f1e41d-5838-4b31-8132-5140c8f4cac6"
+      "appointment_id": "aa2a5a43-214e-4ef4-a7c6-5874ffffeda8"
      }
     },
     "after": {
@@ -588,7 +587,7 @@
    "breakIn": {
     "actor": "visitor",
     "op": "change",
-    "sql": "update payments set card_last4 = … where id = '4bde39c2-…'",
+    "sql": "update payments set card_last4 = … where id = '39433052-…'",
     "before": {
      "rows": 1,
      "row": null
@@ -624,7 +623,7 @@
    "breakIn": {
     "actor": "visitor",
     "op": "add",
-    "sql": "insert into medical_records (patient_id, appointment_id, diagnosis, prescription, allergies, created_at)\nvalues ('a11ce000-…', '04f1e41d-…', 'Type 2 diabetes', 'Metformin 500 mg', 'Penicillin', '2026-12-24T00:13:44.404+00:00')",
+    "sql": "insert into medical_records (patient_id, appointment_id, diagnosis, prescription, allergies, created_at)\nvalues ('a11ce000-…', 'aa2a5a43-…', 'Type 2 diabetes', 'Metformin 500 mg', 'Penicillin', '2026-12-24T03:09:21.026+00:00')",
     "before": {
      "rows": 1,
      "row": null
@@ -662,7 +661,7 @@
    "breakIn": {
     "actor": "visitor",
     "op": "add",
-    "sql": "insert into payments (patient_id, appointment_id, amount_cents, card_last4, status, created_at)\nvalues ('a11ce000-…', '04f1e41d-…', '250', '4242', 'pending', '2026-12-24T00:13:44.412+00:00')",
+    "sql": "insert into payments (patient_id, appointment_id, amount_cents, card_last4, status, created_at)\nvalues ('a11ce000-…', 'aa2a5a43-…', '250', '4242', 'pending', '2026-12-24T03:09:21.03+00:00')",
     "before": {
      "rows": 1,
      "row": null
@@ -674,27 +673,30 @@
    }
   }
  ],
+ "accepted": [],
  "broken": [],
  "fixes": [
   {
    "table": "medical_records",
    "statements": [
     "ALTER TABLE public.medical_records ENABLE ROW LEVEL SECURITY",
-    "CREATE POLICY \"Patients can view own medical records\" ON public.medical_records FOR SELECT TO authenticated USING ((SELECT auth.uid()) = patient_id)",
+    "CREATE POLICY \"Patients can read own medical records\" ON public.medical_records FOR SELECT TO authenticated USING ((SELECT auth.uid()) = patient_id)",
     "CREATE POLICY \"Patients can add own medical records\" ON public.medical_records FOR INSERT TO authenticated WITH CHECK ((SELECT auth.uid()) = patient_id)",
     "CREATE POLICY \"Patients can change own medical records\" ON public.medical_records FOR UPDATE TO authenticated USING ((SELECT auth.uid()) = patient_id) WITH CHECK ((SELECT auth.uid()) = patient_id)",
     "CREATE POLICY \"Patients can delete own medical records\" ON public.medical_records FOR DELETE TO authenticated USING ((SELECT auth.uid()) = patient_id)"
    ],
-   "summary": "Turns on the table's access lock so only logged-in patients can see, add, change and delete their own medical records, and nobody else, including people not logged in, can touch them.",
+   "summary": "Turns on the lock for medical records so that strangers see, change, and create nothing, while each patient can still read, add, change, and delete only their own records.",
    "author": "llm",
    "model": "claude-haiku-5-5"
   },
   {
    "table": "payments",
    "statements": [
-    "ALTER POLICY \"Service role can manage payments\" ON public.payments TO service_role"
+    "ALTER POLICY \"Service role can manage payments\" ON public.payments TO service_role",
+    "REVOKE SELECT ON public.payments FROM anon, authenticated",
+    "GRANT SELECT (id, patient_id, appointment_id, amount_cents, status, created_at) ON public.payments TO anon, authenticated"
    ],
-   "summary": "Limits the rule that lets everything be changed to the server's own service account, so ordinary visitors can no longer read, change, or create other people's payments while patients can still view their own.",
+   "summary": "The all-access rule is limited to the server only so strangers can no longer read, change, or create payments, and the card last-four digits are hidden from website visitors while patients can still view their own payments.",
    "author": "llm",
    "model": "claude-haiku-5-5"
   }
@@ -717,8 +719,8 @@
   {
    "gate": "safe_to_ship",
    "passed": true,
-   "checked": 6,
-   "reason": "6 statements, access rules only, nothing newly opened, and the rollback restores the original rules.",
+   "checked": 8,
+   "reason": "8 statements, access rules only, nothing newly opened, and the rollback restores the original rules.",
    "failures": []
   }
  ],
@@ -730,9 +732,11 @@
    "failures": []
   }
  ],
- "migration": "-- medical_records: Turns on the table's access lock so only logged-in patients can see, add, change and delete their own medical records, and nobody else, including people not logged in, can touch them.\nALTER TABLE public.medical_records ENABLE ROW LEVEL SECURITY;\nCREATE POLICY \"Patients can view own medical records\" ON public.medical_records FOR SELECT TO authenticated USING ((SELECT auth.uid()) = patient_id);\nCREATE POLICY \"Patients can add own medical records\" ON public.medical_records FOR INSERT TO authenticated WITH CHECK ((SELECT auth.uid()) = patient_id);\nCREATE POLICY \"Patients can change own medical records\" ON public.medical_records FOR UPDATE TO authenticated USING ((SELECT auth.uid()) = patient_id) WITH CHECK ((SELECT auth.uid()) = patient_id);\nCREATE POLICY \"Patients can delete own medical records\" ON public.medical_records FOR DELETE TO authenticated USING ((SELECT auth.uid()) = patient_id);\n\n-- payments: Limits the rule that lets everything be changed to the server's own service account, so ordinary visitors can no longer read, change, or create other people's payments while patients can still view their own.\nALTER POLICY \"Service role can manage payments\" ON public.payments TO service_role;",
- "rollback": "DROP POLICY \"Patients can add own medical records\" ON public.medical_records;\nDROP POLICY \"Patients can change own medical records\" ON public.medical_records;\nDROP POLICY \"Patients can delete own medical records\" ON public.medical_records;\nDROP POLICY \"Patients can view own medical records\" ON public.medical_records;\nALTER TABLE public.medical_records DISABLE ROW LEVEL SECURITY;\nDROP POLICY \"Service role can manage payments\" ON public.payments;\nCREATE POLICY \"Service role can manage payments\" ON public.payments AS PERMISSIVE FOR ALL TO PUBLIC USING (true) WITH CHECK (true);",
- "appChanges": [],
+ "migration": "-- medical_records: Turns on the lock for medical records so that strangers see, change, and create nothing, while each patient can still read, add, change, and delete only their own records.\nALTER TABLE public.medical_records ENABLE ROW LEVEL SECURITY;\nCREATE POLICY \"Patients can read own medical records\" ON public.medical_records FOR SELECT TO authenticated USING ((SELECT auth.uid()) = patient_id);\nCREATE POLICY \"Patients can add own medical records\" ON public.medical_records FOR INSERT TO authenticated WITH CHECK ((SELECT auth.uid()) = patient_id);\nCREATE POLICY \"Patients can change own medical records\" ON public.medical_records FOR UPDATE TO authenticated USING ((SELECT auth.uid()) = patient_id) WITH CHECK ((SELECT auth.uid()) = patient_id);\nCREATE POLICY \"Patients can delete own medical records\" ON public.medical_records FOR DELETE TO authenticated USING ((SELECT auth.uid()) = patient_id);\n\n-- payments: The all-access rule is limited to the server only so strangers can no longer read, change, or create payments, and the card last-four digits are hidden from website visitors while patients can still view their own payments.\nALTER POLICY \"Service role can manage payments\" ON public.payments TO service_role;\nREVOKE SELECT ON public.payments FROM anon, authenticated;\nGRANT SELECT (id, patient_id, appointment_id, amount_cents, status, created_at) ON public.payments TO anon, authenticated;",
+ "rollback": "DROP POLICY \"Patients can add own medical records\" ON public.medical_records;\nDROP POLICY \"Patients can change own medical records\" ON public.medical_records;\nDROP POLICY \"Patients can delete own medical records\" ON public.medical_records;\nDROP POLICY \"Patients can read own medical records\" ON public.medical_records;\nALTER TABLE public.medical_records DISABLE ROW LEVEL SECURITY;\nDROP POLICY \"Service role can manage payments\" ON public.payments;\nCREATE POLICY \"Service role can manage payments\" ON public.payments AS PERMISSIVE FOR ALL TO PUBLIC USING (true) WITH CHECK (true);\nREVOKE ALL ON public.payments FROM PUBLIC, anon, authenticated, service_role;\nGRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON public.payments TO anon;\nGRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON public.payments TO authenticated;\nGRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON public.payments TO service_role;",
+ "appChanges": [
+  "Replace select('*') on payments with the columns you show."
+ ],
  "rebuild": {
   "files": 4,
   "statements": 20,
@@ -745,8 +749,8 @@
   "tables": 5,
   "attempts": 80,
   "attemptsAfter": 80,
-  "durationMs": 15284,
-  "tokens": 4429,
+  "durationMs": 17841,
+  "tokens": 4882,
   "models": [
    "claude-haiku-5-5"
   ]

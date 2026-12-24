@@ -1,14 +1,14 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { Check, CircleHelp, Info, ShieldCheck, TriangleAlert, X } from "lucide-react";
-import { headlineOf, openQuestions, rerunHref, type CheckReport } from "@/lib/checks";
+import { headlineOf, openQuestions, rerunHref, settledQuestions, type CheckReport, type Said } from "@/lib/checks";
 import type { GateResult } from "@/server/access/types";
 import { cn, formatNum } from "@/lib/utils";
 import { AccessTable } from "./AccessTable";
 import { ActivityList } from "./ActivityList";
 import { BreakInCard } from "./BreakInCard";
 import { DownloadFix, FixSql } from "./FixSql";
-import { SignupQuestion } from "./SignupQuestion";
+import { Questions } from "./Questions";
 
 export const GATE_NAME: Record<GateResult["gate"], string> = {
   closed: "The doors are shut",
@@ -33,17 +33,31 @@ const source = (r: CheckReport) => (r.source.kind === "repo" ? `${r.source.repo}
 
 /**
  * The whole result. Used live on /check, for the recorded examples and for reports saved in this
- * browser. `onAnswer` runs the check again with the developer's answer; without it the answer
- * links back to /check when the project can be loaded again.
+ * browser. `onAnswer` runs the check again with the developer's answers; without it they travel
+ * in a link to /check when the project can be loaded again.
  */
-export function CheckReportView({ report, headingLevel = "h1", actions, onAnswer }: { report: CheckReport; headingLevel?: "h1" | "h2"; actions?: ReactNode; onAnswer?: (signup: "open" | "closed") => void }) {
+export function CheckReportView({ report, headingLevel = "h1", actions, onAnswer }: { report: CheckReport; headingLevel?: "h1" | "h2"; actions?: ReactNode; onAnswer?: (said: Said) => void }) {
   const head = headlineOf(report);
   const Heading = headingLevel;
   const proven = report.findings.filter((f) => f.sure);
-  const questions = openQuestions(report);
+  const open = openQuestions(report);
+  // Who may sign up is one question, however many doors depend on it.
+  const toAnswer = open.filter((f) => f.question !== "signup").length + Number(open.some((f) => f.question === "signup"));
+  const asks = open.length + settledQuestions(report).length > 0;
+  const accepted = report.accepted ?? [];
   const { rebuild, stats } = report;
   const skipped = rebuild.statements ? rebuild.issues.length : 0;
   let n = 0;
+  const questions = () => (
+    <Section
+      id="questions"
+      index={++n}
+      title="Only you can answer"
+      intro={proven.length ? "Not every open door is a mistake. These are not counted as problems. Your answers go into another run, which closes what should be closed and proves it." : undefined}
+    >
+      <Questions key={report.id} report={report} onAnswer={onAnswer} />
+    </Section>
+  );
 
   return (
     <article>
@@ -61,16 +75,23 @@ export function CheckReportView({ report, headingLevel = "h1", actions, onAnswer
         <Heading className="display-serif mt-5 max-w-3xl text-[clamp(2.1rem,4.4vw,3.5rem)] leading-[1.05] tracking-[-0.025em]">{head.title}</Heading>
         <p className="mt-5 max-w-2xl text-base leading-relaxed text-fg-muted">{head.text}</p>
         <ul className="mt-6 flex flex-wrap gap-x-5 gap-y-1.5 text-[13px] text-fg-subtle">
-          <li>{formatNum(stats.tables)} tables rebuilt</li>
+          <li>{formatNum(stats.tables)} table{stats.tables === 1 ? "" : "s"} rebuilt</li>
           <li>{formatNum(stats.attempts + stats.attemptsAfter)} requests tried</li>
           <li>{(stats.durationMs / 1000).toFixed(1)} s</li>
           <li>{stats.models.length ? stats.models.join(" and ") : "Rule engine, no AI model"}</li>
         </ul>
         <div className="mt-8 flex flex-wrap gap-2.5">
           {report.fixes.length > 0 && <DownloadFix report={report} label="Download the fix" primary />}
+          {toAnswer > 0 && report.status !== "questions" && (
+            <a href="#questions" className="btn-secondary min-h-10 px-4 py-2 text-[13px]">
+              {toAnswer === 1 ? "Answer one question" : `Answer ${toAnswer} questions`}
+            </a>
+          )}
           {actions}
         </div>
       </header>
+
+      {report.status === "questions" && questions()}
 
       <Section
         id="who-can-do-what"
@@ -79,6 +100,21 @@ export function CheckReportView({ report, headingLevel = "h1", actions, onAnswer
         intro={report.fixes.length ? "Every table in the project, as strangers found it and as the fix leaves it." : "Every table in the project, as strangers found it."}
       >
         <AccessTable report={report} />
+        {accepted.length > 0 && (
+          <div className="mt-8 max-w-3xl">
+            <h3 className="text-[15px] font-medium text-fg">Left open on purpose, as you said</h3>
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-relaxed text-fg-muted marker:text-fg-faint">
+              {accepted.map((a) => (
+                <li key={a.id} className="wrap-anywhere">{a.title}</li>
+              ))}
+            </ul>
+            {onAnswer && (
+              <button type="button" onClick={() => onAnswer({})} className="btn-secondary mt-4 min-h-10 px-4 text-[13px]">
+                Take my answers back
+              </button>
+            )}
+          </div>
+        )}
       </Section>
 
       {proven.length > 0 && (
@@ -126,11 +162,7 @@ export function CheckReportView({ report, headingLevel = "h1", actions, onAnswer
         </Section>
       )}
 
-      {questions.length > 0 && (
-        <Section id="questions" index={++n} title="Questions only you can answer" intro="These doors are open, but the database cannot tell whether that is on purpose. They are not counted as problems and the fix leaves them alone.">
-          <Questions report={report} onAnswer={onAnswer} />
-        </Section>
-      )}
+      {asks && report.status !== "questions" && questions()}
 
       <Section id="coverage" index={++n} title="What was checked">
         <div className="grid grid-cols-1 gap-x-12 gap-y-8 lg:grid-cols-2">
@@ -189,42 +221,6 @@ export function Gates({ gates }: { gates: GateResult[] }) {
             </span>
           </div>
           <p className="mt-2.5 text-[13px] leading-relaxed text-fg-muted">{g.reason}</p>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function Questions({ report, onAnswer }: { report: CheckReport; onAnswer?: (signup: "open" | "closed") => void }) {
-  const questions = openQuestions(report);
-  const signup = questions.filter((f) => f.question === "signup");
-  const purpose = questions.filter((f) => f.question !== "signup");
-  return (
-    <div className="space-y-8">
-      {signup.length > 0 && (
-        <div className="rounded-xl border border-line bg-surface p-5 sm:p-6">
-          <SignupQuestion report={report} onAnswer={onAnswer} />
-          <p className="mt-5 text-[13px] text-fg-subtle">If anybody can, these are open to strangers:</p>
-          <QuestionList items={signup.map((f) => f.title)} />
-        </div>
-      )}
-      {purpose.length > 0 && (
-        <div>
-          <h3 className="text-[15px] font-medium text-fg">Is this on purpose?</h3>
-          <QuestionList items={purpose.map((f) => `${f.title} ${f.cause}`)} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-function QuestionList({ items }: { items: string[] }) {
-  return (
-    <ul className="mt-2.5 space-y-2.5">
-      {items.map((text) => (
-        <li key={text} className="flex gap-2.5 text-sm leading-relaxed text-fg-muted">
-          <CircleHelp className="mt-1 h-3.5 w-3.5 shrink-0 text-amber" aria-hidden="true" />
-          <span className="min-w-0">{text}</span>
         </li>
       ))}
     </ul>

@@ -18,14 +18,14 @@
   {
    "agent": "Intruder",
    "message": "Tried 101 requests as five different people; 9 got through as a visitor or a stranger.",
-   "ms": 57
+   "ms": 44
   },
   {
    "agent": "Cartographer",
    "model": "claude-haiku-5-5",
-   "ms": 3288,
+   "ms": 5081,
    "message": "Decided what 4 reachable tables are for.",
-   "detail": "newsletter_subscribers: inbox. Strangers sign up by giving their email, and only the team should read the list; the rule only allows inserting.\nproducts: public. Product listings are meant for everyone to browse, and only admins can change them.\nprofiles: personal. Each profile belongs to one user and holds their personal details; the email column is personal too, even though it is not the owner key.\nreviews: public. Reviews are written by customers but shown to everyone on product pages; only the author may create their own."
+   "detail": "newsletter_subscribers: inbox. Strangers sign up with their email address, and the rules give nobody a way to read the list back, so only the team's server should see it.\nproducts: public. This is the shop catalogue, which the rules make viewable by everyone, and only admins can change it.\nprofiles: personal. Each row is one user's account details, and the rules let each user see and edit only their own row.\nreviews: public. Product reviews are meant to be seen by all visitors, and each user can only write reviews under their own id."
   },
   {
    "agent": "Judge",
@@ -34,19 +34,19 @@
   {
    "agent": "Repairer",
    "model": "claude-haiku-5-5",
-   "ms": 4995,
+   "ms": 3702,
    "message": "Wrote new rules for order_overview, profiles.",
    "detail": "ALTER VIEW public.order_overview SET (security_invoker = on);\nREVOKE UPDATE ON public.profiles FROM anon, authenticated;\nGRANT UPDATE (email, full_name) ON public.profiles TO authenticated;"
   }
  ],
- "createdAt": "2026-12-24T00:14:05.622Z",
+ "createdAt": "2026-12-24T03:09:46.097Z",
  "status": "fixed",
  "tables": [
   {
    "table": "newsletter_subscribers",
    "kind": "table",
    "class": "inbox",
-   "reason": "Strangers sign up by giving their email, and only the team should read the list; the rule only allows inserting.",
+   "reason": "Strangers sign up with their email address, and the rules give nobody a way to read the list back, so only the team's server should see it.",
    "sure": true,
    "sensitive": [
     "email"
@@ -311,7 +311,7 @@
    "table": "products",
    "kind": "table",
    "class": "public",
-   "reason": "Product listings are meant for everyone to browse, and only admins can change them.",
+   "reason": "This is the shop catalogue, which the rules make viewable by everyone, and only admins can change it.",
    "sure": true,
    "sensitive": [],
    "visitor": {
@@ -385,7 +385,7 @@
    "table": "profiles",
    "kind": "table",
    "class": "personal",
-   "reason": "Each profile belongs to one user and holds their personal details; the email column is personal too, even though it is not the owner key.",
+   "reason": "Each row is one user's account details, and the rules let each user see and edit only their own row.",
    "sure": true,
    "sensitive": [
     "email"
@@ -461,7 +461,7 @@
    "table": "reviews",
    "kind": "table",
    "class": "public",
-   "reason": "Reviews are written by customers but shown to everyone on product pages; only the author may create their own.",
+   "reason": "Product reviews are meant to be seen by all visitors, and each user can only write reviews under their own id.",
    "sure": true,
    "sensitive": [],
    "visitor": {
@@ -566,12 +566,12 @@
     "before": {
      "rows": 2,
      "row": {
-      "id": "a255cba5-0ff7-45c9-9d65-7a8cb3f1d0b8",
+      "id": "bd8499c0-1726-4d35-927f-c58cef9237e1",
       "email": "alice@example.com",
       "phone": "+1 555 0100",
       "status": "pending",
       "full_name": "Alice Tan",
-      "created_at": "2026-12-24T00:13:56.855+00:00",
+      "created_at": "2026-12-24T03:09:37.18+00:00",
       "total_cents": 250,
       "shipping_address": "12 Sample Street"
      }
@@ -621,6 +621,7 @@
    }
   }
  ],
+ "accepted": [],
  "broken": [],
  "fixes": [
   {
@@ -628,7 +629,7 @@
    "statements": [
     "ALTER VIEW public.order_overview SET (security_invoker = on)"
    ],
-   "summary": "The order overview view will check the permissions of the person reading it instead of its creator, so the table rules protect the private order and contact details again and each customer still sees their own orders.",
+   "summary": "The overview is changed so it checks the same access rules as the underlying order and profile tables, so strangers can no longer see other people's data through it while owners still see their own rows.",
    "author": "llm",
    "model": "claude-haiku-5-5"
   },
@@ -638,7 +639,7 @@
     "REVOKE UPDATE ON public.profiles FROM anon, authenticated",
     "GRANT UPDATE (email, full_name) ON public.profiles TO authenticated"
    ],
-   "summary": "Users can still edit only their own profile's name and email, but they can no longer change their role or any other protected field, so nobody can make themselves an admin.",
+   "summary": "Signed-in users can still edit their own profile, but only their email and name, so they can no longer change their own role to admin.",
    "author": "llm",
    "model": "claude-haiku-5-5"
   }
@@ -674,7 +675,7 @@
    "failures": []
   }
  ],
- "migration": "-- order_overview: The order overview view will check the permissions of the person reading it instead of its creator, so the table rules protect the private order and contact details again and each customer still sees their own orders.\nALTER VIEW public.order_overview SET (security_invoker = on);\n\n-- profiles: Users can still edit only their own profile's name and email, but they can no longer change their role or any other protected field, so nobody can make themselves an admin.\nREVOKE UPDATE ON public.profiles FROM anon, authenticated;\nGRANT UPDATE (email, full_name) ON public.profiles TO authenticated;",
+ "migration": "-- order_overview: The overview is changed so it checks the same access rules as the underlying order and profile tables, so strangers can no longer see other people's data through it while owners still see their own rows.\nALTER VIEW public.order_overview SET (security_invoker = on);\n\n-- profiles: Signed-in users can still edit their own profile, but only their email and name, so they can no longer change their own role to admin.\nREVOKE UPDATE ON public.profiles FROM anon, authenticated;\nGRANT UPDATE (email, full_name) ON public.profiles TO authenticated;",
  "rollback": "ALTER VIEW public.order_overview RESET (security_invoker);\nREVOKE ALL ON public.profiles FROM PUBLIC, anon, authenticated, service_role;\nGRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON public.profiles TO anon;\nGRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON public.profiles TO authenticated;\nGRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON public.profiles TO service_role;",
  "appChanges": [],
  "rebuild": {
@@ -689,8 +690,8 @@
   "tables": 6,
   "attempts": 101,
   "attemptsAfter": 101,
-  "durationMs": 9709,
-  "tokens": 3789,
+  "durationMs": 9717,
+  "tokens": 3993,
   "models": [
    "claude-haiku-5-5"
   ]
