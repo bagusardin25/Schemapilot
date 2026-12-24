@@ -77,7 +77,7 @@ CREATE POLICY "Owners can read their own notes" ON public.notes FOR SELECT TO au
 
 ## Does it hold up on real projects?
 
-On 24 December 2026 we ran it on 80 public Supabase projects from GitHub that the engine had not seen before, with the rule engine alone and no AI model. Every reported way in was then compared with the project's own SQL.
+On 24 December 2026 we ran it on 80 public Supabase projects from GitHub that the engine had not seen before, with the rule engine alone and no AI model. It had been tuned on five other batches of 80. Every reported way in was then compared with the project's own SQL.
 
 | | |
 | --- | --- |
