@@ -1,0 +1,45 @@
+# Copy to .github/workflows/trespass.yml in your Supabase project.
+#
+# Breaks into a rebuilt copy of the project whenever a pull request changes its migrations, and
+# fails when a stranger gets in. Runs on the rule engine: no API key, no live database.
+
+name: Trespass
+
+on:
+  pull_request:
+    paths:
+      - "supabase/migrations/**"
+
+permissions:
+  contents: read
+
+jobs:
+  access-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get Trespass
+        uses: actions/checkout@v4
+        with:
+          repository: bagusardin25/Schemapilot
+          path: .trespass
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: npm ci
+        working-directory: .trespass
+
+      # Tell it what only you know: --signup open|closed, --close <id>, --keep <id>.
+      - name: Try to break in
+        working-directory: .trespass
+        run: npm run check:access -- --dir ../supabase/migrations --out-sql ../trespass-fix.sql
+
+      - name: Keep the proven fix
+        if: failure() && hashFiles('trespass-fix.sql') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: trespass-fix
+          path: trespass-fix.sql

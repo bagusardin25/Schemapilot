@@ -9,7 +9,7 @@ out/
 *.log
 .DS_Store
 
-# SchemaPilot report store (SQLite + WAL/SHM files)
+# Local scratch space
 .data/
 
 .vercel
@@ -20,3 +20,8 @@ video/
 # Internal audit & video-strategy notes; not for the public repository
 AUDIT_PROJECT.md
 docs/VIDEO_DEMO_STRATEGY.md
+docs/SUBMISSION.md
+schemapilot-prd.md
+
+# Editor and assistant settings of this machine
+.claude/

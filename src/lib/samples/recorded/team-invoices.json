@@ -1,0 +1,889 @@
+{
+ "id": "team-invoices",
+ "title": "Team invoices",
+ "source": {
+  "kind": "sample",
+  "sample": "team-invoices",
+  "files": 3
+ },
+ "activity": [
+  {
+   "agent": "Builder",
+   "message": "Rebuilt 6 tables from 3 migration files; 21 of 21 access-related statements ran."
+  },
+  {
+   "agent": "Builder",
+   "message": "Moved in two unrelated customers, Alice and Sam, with 13 rows between them."
+  },
+  {
+   "agent": "Intruder",
+   "message": "Tried 122 requests as five different people; 14 got through as a visitor or a stranger.",
+   "ms": 58
+  },
+  {
+   "agent": "Cartographer",
+   "model": "claude-haiku-5-5",
+   "ms": 6024,
+   "message": "Decided what 4 reachable tables are for.",
+   "detail": "api_keys: shared (not sure). These keys belong to an organization and its members should reach them, but the secret_key values are credentials and any logged-in user can currently read all of them.\nbank_accounts: shared. Bank account details such as IBAN and account holder belong to the organization, so its members should see them, but row level security is off, so anyone with database access can read them.\nclients: shared (not sure). Client companies with their contact and tax details are the organization's customer records, so team members should share them, but the rule letting any authenticated user view all clients is broader than a team needs.\norganization_members: shared. This list of who belongs to which organization and their role is shared among that organization's members."
+  },
+  {
+   "agent": "Judge",
+   "message": "2 proven problems, 6 questions."
+  },
+  {
+   "agent": "Repairer",
+   "model": "claude-haiku-5-5",
+   "ms": 7185,
+   "message": "Wrote new rules for bank_accounts.",
+   "detail": "CREATE SCHEMA IF NOT EXISTS private;\nGRANT USAGE ON SCHEMA private TO authenticated;\nCREATE OR REPLACE FUNCTION private.my_organization_members_organization_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT m.organization_id FROM public.organization_members m WHERE m.user_id = (SELECT auth.uid()) $$;\nREVOKE ALL ON FUNCTION private.my_organization_members_organization_ids() FROM PUBLIC, anon;\nGRANT EXECUTE ON FUNCTION private.my_organization_members_organization_ids() TO authenticated;\nALTER TABLE public.bank_accounts ENABLE ROW LEVEL SECURITY;\nCREATE POLICY \"Members can read their organization bank accounts\" ON public.bank_accounts FOR SELECT TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids()));\nCREATE POLICY \"Members can add bank accounts to their organization\" ON public.bank_accounts FOR INSERT TO authenticated WITH CHECK (organization_id IN (SELECT private.my_organization_members_organization_ids()));\nCREATE POLICY \"Members can change their organization bank accounts\" ON public.bank_accounts FOR UPDATE TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids())) WITH CHECK (organization_id IN (SELECT private.my_organization_members_organization_ids()));\nCREATE POLICY \"Members can delete their organization bank accounts\" ON public.bank_accounts FOR DELETE TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids()));"
+  }
+ ],
+ "createdAt": "2026-12-24T03:10:00.245Z",
+ "status": "fixed",
+ "tables": [
+  {
+   "table": "api_keys",
+   "kind": "table",
+   "class": "shared",
+   "reason": "These keys belong to an organization and its members should reach them, but the secret_key values are credentials and any logged-in user can currently read all of them.",
+   "sure": false,
+   "question": "signup",
+   "sensitive": [
+    "secret_key"
+   ],
+   "visitor": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": false
+    },
+    "change": {
+     "before": true,
+     "after": true,
+     "intended": false
+    },
+    "delete": {
+     "before": true,
+     "after": true,
+     "intended": false
+    },
+    "add": {
+     "before": true,
+     "after": true,
+     "intended": false
+    }
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "delete": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "add": {
+     "before": true,
+     "after": true,
+     "intended": true
+    }
+   }
+  },
+  {
+   "table": "bank_accounts",
+   "kind": "table",
+   "class": "shared",
+   "reason": "Bank account details such as IBAN and account holder belong to the organization, so its members should see them, but row level security is off, so anyone with database access can read them.",
+   "sure": true,
+   "sensitive": [
+    "bank_name",
+    "iban"
+   ],
+   "visitor": {
+    "read": {
+     "before": true,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": true,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": true,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": true,
+     "after": false,
+     "intended": false
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": true,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": true,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": true,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": true,
+     "after": false,
+     "intended": false
+    }
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "delete": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "add": {
+     "before": true,
+     "after": true,
+     "intended": true
+    }
+   }
+  },
+  {
+   "table": "clients",
+   "kind": "table",
+   "class": "shared",
+   "reason": "Client companies with their contact and tax details are the organization's customer records, so team members should share them, but the rule letting any authenticated user view all clients is broader than a team needs.",
+   "sure": false,
+   "question": "signup",
+   "sensitive": [
+    "email",
+    "phone",
+    "tax_id"
+   ],
+   "visitor": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "delete": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "add": {
+     "before": true,
+     "after": true,
+     "intended": true
+    }
+   }
+  },
+  {
+   "table": "invoices",
+   "kind": "table",
+   "class": "shared",
+   "reason": "Rows belong to a team; only its members should reach them.",
+   "sure": true,
+   "sensitive": [],
+   "visitor": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "delete": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "add": {
+     "before": true,
+     "after": true,
+     "intended": true
+    }
+   }
+  },
+  {
+   "table": "organization_members",
+   "kind": "table",
+   "class": "shared",
+   "reason": "This list of who belongs to which organization and their role is shared among that organization's members.",
+   "sure": true,
+   "sensitive": [],
+   "visitor": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "add": {
+     "before": true,
+     "after": true,
+     "intended": true
+    }
+   }
+  },
+  {
+   "table": "organizations",
+   "kind": "table",
+   "class": "personal",
+   "reason": "Every row has an owner.",
+   "sure": false,
+   "question": "purpose",
+   "sensitive": [],
+   "visitor": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "add": {
+     "before": true,
+     "after": true,
+     "intended": true
+    }
+   }
+  }
+ ],
+ "findings": [
+  {
+   "table": "bank_accounts",
+   "severity": "critical",
+   "kind": "leak",
+   "title": "Anyone on the internet, without logging in, can read other people's bank accounts, including payment details.",
+   "cause": "Row Level Security is switched off for this table, so the API hands it to everybody.",
+   "probes": [
+    "visitor:read:bank_accounts:default:",
+    "stranger:read:bank_accounts:default:"
+   ],
+   "actors": [
+    "visitor",
+    "stranger"
+   ],
+   "ops": [
+    "read"
+   ],
+   "columns": [
+    "bank_name",
+    "iban"
+   ],
+   "policies": [],
+   "sure": true,
+   "id": "bank_accounts:leak",
+   "fixed": true,
+   "breakIn": {
+    "actor": "visitor",
+    "op": "read",
+    "sql": "select * from bank_accounts where id = '564ff3b9-…'",
+    "before": {
+     "rows": 1,
+     "row": {
+      "id": "564ff3b9-cbb8-482c-a1d5-851c44f51c6f",
+      "iban": "GB82 WEST 1234 5698 7654 32",
+      "bank_name": "Example Bank",
+      "account_holder": "Alice Tan",
+      "organization_id": "dfa0f994-0a0f-4acd-8c94-e8d5835e1e6a"
+     }
+    },
+    "after": {
+     "rows": 0,
+     "refused": null
+    }
+   }
+  },
+  {
+   "table": "bank_accounts",
+   "severity": "critical",
+   "kind": "tamper",
+   "title": "Anyone on the internet, without logging in, can change and delete other people's bank accounts.",
+   "cause": "Row Level Security is switched off for this table, so the API hands it to everybody.",
+   "probes": [
+    "visitor:change:bank_accounts:default:",
+    "visitor:delete:bank_accounts:default:",
+    "stranger:change:bank_accounts:default:",
+    "stranger:delete:bank_accounts:default:"
+   ],
+   "actors": [
+    "visitor",
+    "stranger"
+   ],
+   "ops": [
+    "change",
+    "delete"
+   ],
+   "columns": [],
+   "policies": [],
+   "sure": true,
+   "id": "bank_accounts:tamper",
+   "fixed": true,
+   "breakIn": {
+    "actor": "visitor",
+    "op": "change",
+    "sql": "update bank_accounts set bank_name = … where id = '564ff3b9-…'",
+    "before": {
+     "rows": 1,
+     "row": null
+    },
+    "after": {
+     "rows": 0,
+     "refused": null
+    }
+   }
+  },
+  {
+   "table": "api_keys",
+   "severity": "critical",
+   "kind": "leak",
+   "title": "Any signed-up user can read other people's api keys, including credentials.",
+   "cause": "The rule \"Enable all for authenticated users\" is always true, so everybody gets through.",
+   "probes": [
+    "stranger:read:api_keys:default:"
+   ],
+   "actors": [
+    "stranger"
+   ],
+   "ops": [
+    "read"
+   ],
+   "columns": [
+    "secret_key"
+   ],
+   "policies": [
+    "Enable all for authenticated users"
+   ],
+   "sure": false,
+   "question": "signup",
+   "id": "api_keys:leak",
+   "fixed": false,
+   "breakIn": {
+    "actor": "stranger",
+    "op": "read",
+    "sql": "select * from api_keys where id = '1b375efa-…'",
+    "before": {
+     "rows": 1,
+     "row": {
+      "id": "1b375efa-d8ba-432c-ae79-0c830e41b59f",
+      "label": "Alice's label",
+      "secret_key": "demo-a1-not-a-real-secret",
+      "organization_id": "dfa0f994-0a0f-4acd-8c94-e8d5835e1e6a"
+     }
+    },
+    "after": null
+   }
+  },
+  {
+   "table": "clients",
+   "severity": "critical",
+   "kind": "leak",
+   "title": "Any signed-up user can read other people's clients, including contact details and identity details.",
+   "cause": "The rule \"Authenticated users can view clients\" lets them through without checking whose row it is.",
+   "probes": [
+    "stranger:read:clients:default:"
+   ],
+   "actors": [
+    "stranger"
+   ],
+   "ops": [
+    "read"
+   ],
+   "columns": [
+    "email",
+    "phone",
+    "tax_id"
+   ],
+   "policies": [
+    "Authenticated users can view clients"
+   ],
+   "sure": false,
+   "question": "signup",
+   "id": "clients:leak",
+   "fixed": false,
+   "breakIn": {
+    "actor": "stranger",
+    "op": "read",
+    "sql": "select * from clients where id = 'b09d98e2-…'",
+    "before": {
+     "rows": 1,
+     "row": {
+      "id": "b09d98e2-b110-456a-8d04-efb9ca3d950e",
+      "email": "alice@example.com",
+      "phone": "+1 555 0100",
+      "tax_id": "demo-a1",
+      "company_name": "Tan Studio",
+      "organization_id": "dfa0f994-0a0f-4acd-8c94-e8d5835e1e6a"
+     }
+    },
+    "after": null
+   }
+  },
+  {
+   "table": "api_keys",
+   "severity": "high",
+   "kind": "tamper",
+   "title": "Any signed-up user can change and delete other people's api keys.",
+   "cause": "The rule \"Enable all for authenticated users\" is always true, so everybody gets through.",
+   "probes": [
+    "stranger:change:api_keys:default:",
+    "stranger:delete:api_keys:default:"
+   ],
+   "actors": [
+    "stranger"
+   ],
+   "ops": [
+    "change",
+    "delete"
+   ],
+   "columns": [],
+   "policies": [
+    "Enable all for authenticated users"
+   ],
+   "sure": false,
+   "question": "signup",
+   "id": "api_keys:tamper",
+   "fixed": false,
+   "breakIn": {
+    "actor": "stranger",
+    "op": "change",
+    "sql": "update api_keys set label = … where id = '1b375efa-…'",
+    "before": {
+     "rows": 1,
+     "row": null
+    },
+    "after": null
+   }
+  },
+  {
+   "table": "organization_members",
+   "severity": "high",
+   "kind": "join",
+   "title": "Any signed-up user can add themselves to somebody else's organization without an invitation.",
+   "cause": "The rule \"Users can join organizations\" checks that people add themselves, not that somebody invited them.",
+   "probes": [
+    "stranger:add:organization_members:default:join"
+   ],
+   "actors": [
+    "stranger"
+   ],
+   "ops": [
+    "add"
+   ],
+   "columns": [],
+   "policies": [
+    "Users can join organizations"
+   ],
+   "sure": false,
+   "question": "purpose",
+   "id": "organization_members:join",
+   "fixed": false,
+   "breakIn": {
+    "actor": "stranger",
+    "op": "add",
+    "sql": "insert into organization_members (organization_id, user_id, role)\nvalues ('dfa0f994-…', '5a4a4000-…', 'member')",
+    "before": {
+     "rows": 1,
+     "row": null
+    },
+    "after": null
+   }
+  },
+  {
+   "table": "api_keys",
+   "severity": "medium",
+   "kind": "forge",
+   "title": "Any signed-up user can add rows to api keys.",
+   "cause": "The rule \"Enable all for authenticated users\" is always true, so everybody gets through.",
+   "probes": [
+    "stranger:add:api_keys:default:"
+   ],
+   "actors": [
+    "stranger"
+   ],
+   "ops": [
+    "add"
+   ],
+   "columns": [],
+   "policies": [
+    "Enable all for authenticated users"
+   ],
+   "sure": false,
+   "question": "signup",
+   "id": "api_keys:forge",
+   "fixed": false,
+   "breakIn": {
+    "actor": "stranger",
+    "op": "add",
+    "sql": "insert into api_keys (organization_id, label, secret_key)\nvalues ('dfa0f994-…', 'Alice''s label', 'demo-a1-not-a-real-secret')",
+    "before": {
+     "rows": 1,
+     "row": null
+    },
+    "after": null
+   }
+  },
+  {
+   "table": "bank_accounts",
+   "severity": "medium",
+   "kind": "forge",
+   "title": "Anyone on the internet, without logging in, can add rows to bank accounts.",
+   "cause": "Row Level Security is switched off for this table, so the API hands it to everybody.",
+   "probes": [
+    "visitor:add:bank_accounts:default:",
+    "stranger:add:bank_accounts:default:"
+   ],
+   "actors": [
+    "visitor",
+    "stranger"
+   ],
+   "ops": [
+    "add"
+   ],
+   "columns": [],
+   "policies": [],
+   "sure": false,
+   "question": "purpose",
+   "id": "bank_accounts:forge",
+   "fixed": true,
+   "breakIn": {
+    "actor": "visitor",
+    "op": "add",
+    "sql": "insert into bank_accounts (organization_id, bank_name, iban, account_holder)\nvalues ('dfa0f994-…', 'Example Bank', 'GB82 WEST 1234 5698 7654 32', 'Alice Tan')",
+    "before": {
+     "rows": 1,
+     "row": null
+    },
+    "after": {
+     "rows": 0,
+     "refused": "new row violates row-level security policy for table \"bank_accounts\""
+    }
+   }
+  }
+ ],
+ "accepted": [],
+ "broken": [],
+ "fixes": [
+  {
+   "table": "bank_accounts",
+   "statements": [
+    "CREATE SCHEMA IF NOT EXISTS private",
+    "GRANT USAGE ON SCHEMA private TO authenticated",
+    "CREATE OR REPLACE FUNCTION private.my_organization_members_organization_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT m.organization_id FROM public.organization_members m WHERE m.user_id = (SELECT auth.uid()) $$",
+    "REVOKE ALL ON FUNCTION private.my_organization_members_organization_ids() FROM PUBLIC, anon",
+    "GRANT EXECUTE ON FUNCTION private.my_organization_members_organization_ids() TO authenticated",
+    "ALTER TABLE public.bank_accounts ENABLE ROW LEVEL SECURITY",
+    "CREATE POLICY \"Members can read their organization bank accounts\" ON public.bank_accounts FOR SELECT TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids()))",
+    "CREATE POLICY \"Members can add bank accounts to their organization\" ON public.bank_accounts FOR INSERT TO authenticated WITH CHECK (organization_id IN (SELECT private.my_organization_members_organization_ids()))",
+    "CREATE POLICY \"Members can change their organization bank accounts\" ON public.bank_accounts FOR UPDATE TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids())) WITH CHECK (organization_id IN (SELECT private.my_organization_members_organization_ids()))",
+    "CREATE POLICY \"Members can delete their organization bank accounts\" ON public.bank_accounts FOR DELETE TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids()))"
+   ],
+   "summary": "Turns on the access rules for bank accounts so that logged-in people can only read, add, change and delete accounts belonging to organizations they are members of, and anonymous visitors get nothing.",
+   "author": "llm",
+   "model": "claude-haiku-5-5"
+  }
+ ],
+ "gates": [
+  {
+   "gate": "closed",
+   "passed": true,
+   "checked": 6,
+   "reason": "All 6 break-ins that worked before are refused now.",
+   "failures": []
+  },
+  {
+   "gate": "still_works",
+   "passed": true,
+   "checked": 61,
+   "reason": "All 61 things the app does for the right people still work.",
+   "failures": []
+  },
+  {
+   "gate": "safe_to_ship",
+   "passed": true,
+   "checked": 10,
+   "reason": "10 statements, access rules only, nothing newly opened, and the rollback restores the original rules.",
+   "failures": []
+  }
+ ],
+ "iterations": [
+  {
+   "iteration": 1,
+   "author": "llm",
+   "passed": true,
+   "failures": []
+  }
+ ],
+ "migration": "-- bank_accounts: Turns on the access rules for bank accounts so that logged-in people can only read, add, change and delete accounts belonging to organizations they are members of, and anonymous visitors get nothing.\nCREATE SCHEMA IF NOT EXISTS private;\nGRANT USAGE ON SCHEMA private TO authenticated;\nCREATE OR REPLACE FUNCTION private.my_organization_members_organization_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT m.organization_id FROM public.organization_members m WHERE m.user_id = (SELECT auth.uid()) $$;\nREVOKE ALL ON FUNCTION private.my_organization_members_organization_ids() FROM PUBLIC, anon;\nGRANT EXECUTE ON FUNCTION private.my_organization_members_organization_ids() TO authenticated;\nALTER TABLE public.bank_accounts ENABLE ROW LEVEL SECURITY;\nCREATE POLICY \"Members can read their organization bank accounts\" ON public.bank_accounts FOR SELECT TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids()));\nCREATE POLICY \"Members can add bank accounts to their organization\" ON public.bank_accounts FOR INSERT TO authenticated WITH CHECK (organization_id IN (SELECT private.my_organization_members_organization_ids()));\nCREATE POLICY \"Members can change their organization bank accounts\" ON public.bank_accounts FOR UPDATE TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids())) WITH CHECK (organization_id IN (SELECT private.my_organization_members_organization_ids()));\nCREATE POLICY \"Members can delete their organization bank accounts\" ON public.bank_accounts FOR DELETE TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids()));",
+ "rollback": "DROP POLICY \"Members can add bank accounts to their organization\" ON public.bank_accounts;\nDROP POLICY \"Members can change their organization bank accounts\" ON public.bank_accounts;\nDROP POLICY \"Members can delete their organization bank accounts\" ON public.bank_accounts;\nDROP POLICY \"Members can read their organization bank accounts\" ON public.bank_accounts;\nALTER TABLE public.bank_accounts DISABLE ROW LEVEL SECURITY;\nDROP FUNCTION IF EXISTS private.my_organization_members_organization_ids();",
+ "appChanges": [],
+ "rebuild": {
+  "files": 3,
+  "statements": 21,
+  "relevant": 21,
+  "relevantApplied": 21,
+  "issues": []
+ },
+ "unfilled": [],
+ "stats": {
+  "tables": 6,
+  "attempts": 122,
+  "attemptsAfter": 122,
+  "durationMs": 14143,
+  "tokens": 4928,
+  "models": [
+   "claude-haiku-5-5"
+  ]
+ }
+}

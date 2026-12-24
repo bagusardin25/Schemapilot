@@ -13,15 +13,14 @@ export default function NotFound() {
         This page could not be found.
       </h1>
       <p className="mt-5 text-sm leading-relaxed text-fg-muted sm:text-base">
-        The address may be mistyped, or the page has moved. The sandbox and every proof report
-        are still one click away.
+        The address may be mistyped, or the page has moved.
       </p>
       <div className="mt-8 flex w-full flex-col items-stretch justify-center gap-3 sm:w-auto sm:flex-row sm:items-center">
         <Link
-          href="/playground"
+          href="/check"
           className="primary-cta inline-flex min-h-12 items-center justify-center px-6 py-3 text-[15px]"
         >
-          Open the audit playground
+          Check a project
         </Link>
         <Link href="/" className="btn-secondary min-h-12 px-6 py-3 text-[15px]">
           Back to home

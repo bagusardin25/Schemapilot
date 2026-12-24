@@ -1,11 +1,10 @@
+import { ClosingCta } from "@/components/landing/ClosingCta";
+import { FaqSection } from "@/components/landing/FaqSection";
 import { HeroSection } from "@/components/landing/HeroSection";
 import { MetricsBand } from "@/components/landing/MetricsBand";
-import { HazardMatrixSection } from "@/components/landing/HazardMatrixSection";
-import { ProofGatesBento } from "@/components/landing/ProofGatesBento";
+import { MistakesSection } from "@/components/landing/MistakesSection";
+import { StepsSection } from "@/components/landing/StepsSection";
 import { WorkflowSection } from "@/components/landing/WorkflowSection";
-import { ProofMarqueeSection } from "@/components/landing/ProofMarqueeSection";
-import { FaqSection } from "@/components/landing/FaqSection";
-import { ClosingCta } from "@/components/landing/ClosingCta";
 
 export default function HomePage() {
   return (
@@ -18,10 +17,9 @@ export default function HomePage() {
       />
       <HeroSection />
       <MetricsBand />
-      <HazardMatrixSection />
-      <ProofGatesBento />
+      <MistakesSection />
+      <StepsSection />
       <WorkflowSection />
-      <ProofMarqueeSection />
       <FaqSection />
       <ClosingCta />
     </div>

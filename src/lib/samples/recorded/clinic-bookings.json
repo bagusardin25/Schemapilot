@@ -1,0 +1,758 @@
+{
+ "id": "clinic-bookings",
+ "title": "Clinic bookings",
+ "source": {
+  "kind": "sample",
+  "sample": "clinic-bookings",
+  "files": 4
+ },
+ "activity": [
+  {
+   "agent": "Builder",
+   "message": "Rebuilt 5 tables from 4 migration files; 19 of 19 access-related statements ran."
+  },
+  {
+   "agent": "Builder",
+   "message": "Moved in two unrelated customers, Alice and Sam, with 10 rows between them."
+  },
+  {
+   "agent": "Intruder",
+   "message": "Tried 80 requests as five different people; 18 got through as a visitor or a stranger.",
+   "ms": 45
+  },
+  {
+   "agent": "Cartographer",
+   "model": "claude-haiku-5-5",
+   "ms": 2745,
+   "message": "Decided what 3 reachable tables are for.",
+   "detail": "doctors: public. Doctor profiles are meant to be shown to everybody, and the rule that anyone can view them was written on purpose.\nmedical_records: personal. Each record belongs to one patient and holds diagnoses and prescriptions, so only that patient should read it; row security is off, which is a serious problem.\npayments: personal. Each payment belongs to one patient, and the rule limits reading to the owner; the service role rule is for the server and is not a public exposure."
+  },
+  {
+   "agent": "Judge",
+   "message": "6 proven problems, 0 questions."
+  },
+  {
+   "agent": "Repairer",
+   "model": "claude-haiku-5-5",
+   "ms": 10315,
+   "message": "Wrote new rules for medical_records, payments.",
+   "detail": "ALTER TABLE public.medical_records ENABLE ROW LEVEL SECURITY;\nCREATE POLICY \"Patients can read own medical records\" ON public.medical_records FOR SELECT TO authenticated USING ((SELECT auth.uid()) = patient_id);\nCREATE POLICY \"Patients can add own medical records\" ON public.medical_records FOR INSERT TO authenticated WITH CHECK ((SELECT auth.uid()) = patient_id);\nCREATE POLICY \"Patients can change own medical records\" ON public.medical_records FOR UPDATE TO authenticated USING ((SELECT auth.uid()) = patient_id) WITH CHECK ((SELECT auth.uid()) = patient_id);\nCREATE POLICY \"Patients can delete own medical records\" ON public.medical_records FOR DELETE TO authenticated USING ((SELECT auth.uid()) = patient_id);\nALTER POLICY \"Service role can manage payments\" ON public.payments TO service_role;\nREVOKE SELECT ON public.payments FROM anon, authenticated;\nGRANT SELECT (id, patient_id, appointment_id, amount_cents, status, created_at) ON public.payments TO anon, authenticated;"
+  }
+ ],
+ "createdAt": "2026-12-24T03:09:36.377Z",
+ "status": "fixed",
+ "tables": [
+  {
+   "table": "appointments",
+   "kind": "table",
+   "class": "personal",
+   "reason": "Every row has an owner.",
+   "sure": true,
+   "sensitive": [],
+   "visitor": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "add": {
+     "before": true,
+     "after": true,
+     "intended": true
+    }
+   }
+  },
+  {
+   "table": "doctors",
+   "kind": "table",
+   "class": "public",
+   "reason": "Doctor profiles are meant to be shown to everybody, and the rule that anyone can view them was written on purpose.",
+   "sure": true,
+   "sensitive": [],
+   "visitor": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": true
+    }
+   }
+  },
+  {
+   "table": "medical_records",
+   "kind": "table",
+   "class": "personal",
+   "reason": "Each record belongs to one patient and holds diagnoses and prescriptions, so only that patient should read it; row security is off, which is a serious problem.",
+   "sure": true,
+   "sensitive": [
+    "diagnosis",
+    "prescription",
+    "allergies"
+   ],
+   "visitor": {
+    "read": {
+     "before": true,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": true,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": true,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": true,
+     "after": false,
+     "intended": false
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": true,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": true,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": true,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": true,
+     "after": false,
+     "intended": false
+    }
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "delete": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "add": {
+     "before": true,
+     "after": true,
+     "intended": true
+    }
+   }
+  },
+  {
+   "table": "payments",
+   "kind": "table",
+   "class": "personal",
+   "reason": "Each payment belongs to one patient, and the rule limits reading to the owner; the service role rule is for the server and is not a public exposure.",
+   "sure": true,
+   "sensitive": [
+    "card_last4"
+   ],
+   "visitor": {
+    "read": {
+     "before": true,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": true,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": true,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": true,
+     "after": false,
+     "intended": false
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": true,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": true,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": true,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": true,
+     "after": false,
+     "intended": false
+    }
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": true,
+     "after": false,
+     "intended": true
+    },
+    "delete": {
+     "before": true,
+     "after": false,
+     "intended": true
+    },
+    "add": {
+     "before": true,
+     "after": false,
+     "intended": true
+    }
+   }
+  },
+  {
+   "table": "profiles",
+   "kind": "table",
+   "class": "personal",
+   "reason": "Every row has an owner.",
+   "sure": true,
+   "sensitive": [
+    "phone"
+   ],
+   "visitor": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": true
+    }
+   }
+  }
+ ],
+ "findings": [
+  {
+   "table": "medical_records",
+   "severity": "critical",
+   "kind": "leak",
+   "title": "Anyone on the internet, without logging in, can read other people's medical records, including health details.",
+   "cause": "Row Level Security is switched off for this table, so the API hands it to everybody.",
+   "probes": [
+    "visitor:read:medical_records:default:",
+    "stranger:read:medical_records:default:"
+   ],
+   "actors": [
+    "visitor",
+    "stranger"
+   ],
+   "ops": [
+    "read"
+   ],
+   "columns": [
+    "diagnosis",
+    "prescription",
+    "allergies"
+   ],
+   "policies": [],
+   "sure": true,
+   "id": "medical_records:leak",
+   "fixed": true,
+   "breakIn": {
+    "actor": "visitor",
+    "op": "read",
+    "sql": "select * from medical_records where id = '17697312-…'",
+    "before": {
+     "rows": 1,
+     "row": {
+      "id": "17697312-91ca-4c4c-9deb-a8e857dc5702",
+      "allergies": "Penicillin",
+      "diagnosis": "Type 2 diabetes",
+      "created_at": "2026-12-24T03:09:21.026+00:00",
+      "patient_id": "a11ce000-0000-4000-8000-00000000000a",
+      "prescription": "Metformin 500 mg",
+      "appointment_id": "aa2a5a43-214e-4ef4-a7c6-5874ffffeda8"
+     }
+    },
+    "after": {
+     "rows": 0,
+     "refused": null
+    }
+   }
+  },
+  {
+   "table": "medical_records",
+   "severity": "critical",
+   "kind": "tamper",
+   "title": "Anyone on the internet, without logging in, can change and delete other people's medical records.",
+   "cause": "Row Level Security is switched off for this table, so the API hands it to everybody.",
+   "probes": [
+    "visitor:change:medical_records:default:",
+    "visitor:delete:medical_records:default:",
+    "stranger:change:medical_records:default:",
+    "stranger:delete:medical_records:default:"
+   ],
+   "actors": [
+    "visitor",
+    "stranger"
+   ],
+   "ops": [
+    "change",
+    "delete"
+   ],
+   "columns": [],
+   "policies": [],
+   "sure": true,
+   "id": "medical_records:tamper",
+   "fixed": true,
+   "breakIn": {
+    "actor": "visitor",
+    "op": "change",
+    "sql": "update medical_records set diagnosis = … where id = '17697312-…'",
+    "before": {
+     "rows": 1,
+     "row": null
+    },
+    "after": {
+     "rows": 0,
+     "refused": null
+    }
+   }
+  },
+  {
+   "table": "payments",
+   "severity": "critical",
+   "kind": "leak",
+   "title": "Anyone on the internet, without logging in, can read other people's payments, including payment details.",
+   "cause": "The rule \"Service role can manage payments\" sounds like it is only for the server, but it applies to every caller.",
+   "probes": [
+    "visitor:read:payments:default:",
+    "stranger:read:payments:default:"
+   ],
+   "actors": [
+    "visitor",
+    "stranger"
+   ],
+   "ops": [
+    "read"
+   ],
+   "columns": [
+    "card_last4"
+   ],
+   "policies": [
+    "Service role can manage payments"
+   ],
+   "sure": true,
+   "id": "payments:leak",
+   "fixed": true,
+   "breakIn": {
+    "actor": "visitor",
+    "op": "read",
+    "sql": "select * from payments where id = '39433052-…'",
+    "before": {
+     "rows": 1,
+     "row": {
+      "id": "39433052-f7be-4c76-824a-bcc48b27ab7f",
+      "status": "pending",
+      "card_last4": "4242",
+      "created_at": "2026-12-24T03:09:21.03+00:00",
+      "patient_id": "a11ce000-0000-4000-8000-00000000000a",
+      "amount_cents": 250,
+      "appointment_id": "aa2a5a43-214e-4ef4-a7c6-5874ffffeda8"
+     }
+    },
+    "after": {
+     "rows": 0,
+     "refused": null
+    }
+   }
+  },
+  {
+   "table": "payments",
+   "severity": "critical",
+   "kind": "tamper",
+   "title": "Anyone on the internet, without logging in, can change and delete other people's payments.",
+   "cause": "The rule \"Service role can manage payments\" sounds like it is only for the server, but it applies to every caller.",
+   "probes": [
+    "visitor:change:payments:default:",
+    "visitor:delete:payments:default:",
+    "stranger:change:payments:default:",
+    "stranger:delete:payments:default:"
+   ],
+   "actors": [
+    "visitor",
+    "stranger"
+   ],
+   "ops": [
+    "change",
+    "delete"
+   ],
+   "columns": [],
+   "policies": [
+    "Service role can manage payments"
+   ],
+   "sure": true,
+   "id": "payments:tamper",
+   "fixed": true,
+   "breakIn": {
+    "actor": "visitor",
+    "op": "change",
+    "sql": "update payments set card_last4 = … where id = '39433052-…'",
+    "before": {
+     "rows": 1,
+     "row": null
+    },
+    "after": {
+     "rows": 0,
+     "refused": null
+    }
+   }
+  },
+  {
+   "table": "medical_records",
+   "severity": "medium",
+   "kind": "forge",
+   "title": "Anyone on the internet, without logging in, can create medical records in somebody else's name.",
+   "cause": "Row Level Security is switched off for this table, so the API hands it to everybody.",
+   "probes": [
+    "visitor:add:medical_records:default:",
+    "stranger:add:medical_records:default:"
+   ],
+   "actors": [
+    "visitor",
+    "stranger"
+   ],
+   "ops": [
+    "add"
+   ],
+   "columns": [],
+   "policies": [],
+   "sure": true,
+   "id": "medical_records:forge",
+   "fixed": true,
+   "breakIn": {
+    "actor": "visitor",
+    "op": "add",
+    "sql": "insert into medical_records (patient_id, appointment_id, diagnosis, prescription, allergies, created_at)\nvalues ('a11ce000-…', 'aa2a5a43-…', 'Type 2 diabetes', 'Metformin 500 mg', 'Penicillin', '2026-12-24T03:09:21.026+00:00')",
+    "before": {
+     "rows": 1,
+     "row": null
+    },
+    "after": {
+     "rows": 0,
+     "refused": "new row violates row-level security policy for table \"medical_records\""
+    }
+   }
+  },
+  {
+   "table": "payments",
+   "severity": "medium",
+   "kind": "forge",
+   "title": "Anyone on the internet, without logging in, can create payments in somebody else's name.",
+   "cause": "The rule \"Service role can manage payments\" sounds like it is only for the server, but it applies to every caller.",
+   "probes": [
+    "visitor:add:payments:default:",
+    "stranger:add:payments:default:"
+   ],
+   "actors": [
+    "visitor",
+    "stranger"
+   ],
+   "ops": [
+    "add"
+   ],
+   "columns": [],
+   "policies": [
+    "Service role can manage payments"
+   ],
+   "sure": true,
+   "id": "payments:forge",
+   "fixed": true,
+   "breakIn": {
+    "actor": "visitor",
+    "op": "add",
+    "sql": "insert into payments (patient_id, appointment_id, amount_cents, card_last4, status, created_at)\nvalues ('a11ce000-…', 'aa2a5a43-…', '250', '4242', 'pending', '2026-12-24T03:09:21.03+00:00')",
+    "before": {
+     "rows": 1,
+     "row": null
+    },
+    "after": {
+     "rows": 0,
+     "refused": "new row violates row-level security policy for table \"payments\""
+    }
+   }
+  }
+ ],
+ "accepted": [],
+ "broken": [],
+ "fixes": [
+  {
+   "table": "medical_records",
+   "statements": [
+    "ALTER TABLE public.medical_records ENABLE ROW LEVEL SECURITY",
+    "CREATE POLICY \"Patients can read own medical records\" ON public.medical_records FOR SELECT TO authenticated USING ((SELECT auth.uid()) = patient_id)",
+    "CREATE POLICY \"Patients can add own medical records\" ON public.medical_records FOR INSERT TO authenticated WITH CHECK ((SELECT auth.uid()) = patient_id)",
+    "CREATE POLICY \"Patients can change own medical records\" ON public.medical_records FOR UPDATE TO authenticated USING ((SELECT auth.uid()) = patient_id) WITH CHECK ((SELECT auth.uid()) = patient_id)",
+    "CREATE POLICY \"Patients can delete own medical records\" ON public.medical_records FOR DELETE TO authenticated USING ((SELECT auth.uid()) = patient_id)"
+   ],
+   "summary": "Turns on the lock for medical records so that strangers see, change, and create nothing, while each patient can still read, add, change, and delete only their own records.",
+   "author": "llm",
+   "model": "claude-haiku-5-5"
+  },
+  {
+   "table": "payments",
+   "statements": [
+    "ALTER POLICY \"Service role can manage payments\" ON public.payments TO service_role",
+    "REVOKE SELECT ON public.payments FROM anon, authenticated",
+    "GRANT SELECT (id, patient_id, appointment_id, amount_cents, status, created_at) ON public.payments TO anon, authenticated"
+   ],
+   "summary": "The all-access rule is limited to the server only so strangers can no longer read, change, or create payments, and the card last-four digits are hidden from website visitors while patients can still view their own payments.",
+   "author": "llm",
+   "model": "claude-haiku-5-5"
+  }
+ ],
+ "gates": [
+  {
+   "gate": "closed",
+   "passed": true,
+   "checked": 16,
+   "reason": "All 16 break-ins that worked before are refused now.",
+   "failures": []
+  },
+  {
+   "gate": "still_works",
+   "passed": true,
+   "checked": 33,
+   "reason": "All 33 things the app does for the right people still work.",
+   "failures": []
+  },
+  {
+   "gate": "safe_to_ship",
+   "passed": true,
+   "checked": 8,
+   "reason": "8 statements, access rules only, nothing newly opened, and the rollback restores the original rules.",
+   "failures": []
+  }
+ ],
+ "iterations": [
+  {
+   "iteration": 1,
+   "author": "llm",
+   "passed": true,
+   "failures": []
+  }
+ ],
+ "migration": "-- medical_records: Turns on the lock for medical records so that strangers see, change, and create nothing, while each patient can still read, add, change, and delete only their own records.\nALTER TABLE public.medical_records ENABLE ROW LEVEL SECURITY;\nCREATE POLICY \"Patients can read own medical records\" ON public.medical_records FOR SELECT TO authenticated USING ((SELECT auth.uid()) = patient_id);\nCREATE POLICY \"Patients can add own medical records\" ON public.medical_records FOR INSERT TO authenticated WITH CHECK ((SELECT auth.uid()) = patient_id);\nCREATE POLICY \"Patients can change own medical records\" ON public.medical_records FOR UPDATE TO authenticated USING ((SELECT auth.uid()) = patient_id) WITH CHECK ((SELECT auth.uid()) = patient_id);\nCREATE POLICY \"Patients can delete own medical records\" ON public.medical_records FOR DELETE TO authenticated USING ((SELECT auth.uid()) = patient_id);\n\n-- payments: The all-access rule is limited to the server only so strangers can no longer read, change, or create payments, and the card last-four digits are hidden from website visitors while patients can still view their own payments.\nALTER POLICY \"Service role can manage payments\" ON public.payments TO service_role;\nREVOKE SELECT ON public.payments FROM anon, authenticated;\nGRANT SELECT (id, patient_id, appointment_id, amount_cents, status, created_at) ON public.payments TO anon, authenticated;",
+ "rollback": "DROP POLICY \"Patients can add own medical records\" ON public.medical_records;\nDROP POLICY \"Patients can change own medical records\" ON public.medical_records;\nDROP POLICY \"Patients can delete own medical records\" ON public.medical_records;\nDROP POLICY \"Patients can read own medical records\" ON public.medical_records;\nALTER TABLE public.medical_records DISABLE ROW LEVEL SECURITY;\nDROP POLICY \"Service role can manage payments\" ON public.payments;\nCREATE POLICY \"Service role can manage payments\" ON public.payments AS PERMISSIVE FOR ALL TO PUBLIC USING (true) WITH CHECK (true);\nREVOKE ALL ON public.payments FROM PUBLIC, anon, authenticated, service_role;\nGRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON public.payments TO anon;\nGRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON public.payments TO authenticated;\nGRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON public.payments TO service_role;",
+ "appChanges": [
+  "Replace select('*') on payments with the columns you show."
+ ],
+ "rebuild": {
+  "files": 4,
+  "statements": 20,
+  "relevant": 19,
+  "relevantApplied": 19,
+  "issues": []
+ },
+ "unfilled": [],
+ "stats": {
+  "tables": 5,
+  "attempts": 80,
+  "attemptsAfter": 80,
+  "durationMs": 17841,
+  "tokens": 4882,
+  "models": [
+   "claude-haiku-5-5"
+  ]
+ }
+}

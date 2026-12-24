@@ -19,6 +19,13 @@ const nextConfig: NextConfig = {
       "./node_modules/@electric-sql/pglite/dist/**/*",
     ],
   },
+  // Addresses from before this became an access check.
+  async redirects() {
+    return [
+      { source: "/playground", destination: "/check", permanent: false },
+      { source: "/scenarios", destination: "/examples", permanent: false },
+    ];
+  },
   // Baseline hardening for every response. The host already sends HSTS; a Content-Security-Policy
   // is left out on purpose until it can be nonce-based, so it cannot break hydration.
   async headers() {

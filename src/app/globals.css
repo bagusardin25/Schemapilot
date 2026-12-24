@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /* ==========================================================================
-   SchemaPilot — Ink & Paper design system
+   Trespass — Ink & Paper design system
 
    Quiet, exact, evidentiary: warm neutral surfaces, one calm Postgres-blue
    accent, hairline rules instead of glow. Colour carries meaning only in the
@@ -29,9 +29,7 @@
   --surface: #151514;
   --surface-2: #1c1c1a;
   --sunken: #0a0a09;
-  --overlay: #171716;
   --panel-bg: #151514;
-  --scrim: rgb(5 5 4 / 0.72);
 
   /* Ink: ivory scale, every text step >= 4.5:1 on all surfaces */
   --fg: #ecebe6;
@@ -46,12 +44,7 @@
 
   /* One accent: a calm tint of Postgres blue */
   --accent: #8fb2dc;
-  --accent-soft: #b4cbe8;
-  --accent-deep: #5f8dc4;
 
-  /* Compatibility aliases used by /playground, /scenarios, /architecture */
-  --brand: #336791;
-  --brand-bright: #8fb2dc;
   --violet: #8fb2dc;
 
   /* Verdict signals: reserved for proof results */
@@ -89,7 +82,6 @@
   --btn-bg: #1a1a18;
   --btn-shadow: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 1px 2px rgb(0 0 0 / 0.35);
 
-  --chart-cursor: rgb(236 235 230 / 0.04);
   --grid-line: rgb(236 235 230 / 0.055);
   --grid-dot: rgb(236 235 230 / 0.14);
   --crosshair: rgb(236 235 230 / 0.34);
@@ -105,9 +97,7 @@
   --surface: #ffffff;
   --surface-2: #f3f2ee;
   --sunken: #f5f4f0;
-  --overlay: #ffffff;
   --panel-bg: #ffffff;
-  --scrim: rgb(26 26 24 / 0.42);
 
   --fg: #1a1a18;
   --fg-muted: #55544e;
@@ -119,11 +109,7 @@
   --field: #8a8981;
 
   --accent: #336791;
-  --accent-soft: #27527a;
-  --accent-deep: #1f4466;
 
-  --brand: #336791;
-  --brand-bright: #336791;
   --violet: #336791;
 
   --amber: #8a5d0c;
@@ -156,7 +142,6 @@
   --btn-bg: #ffffff;
   --btn-shadow: 0 1px 2px rgb(26 26 24 / 0.06);
 
-  --chart-cursor: rgb(26 26 24 / 0.05);
   --grid-line: rgb(26 26 24 / 0.065);
   --grid-dot: rgb(26 26 24 / 0.14);
   --crosshair: rgb(26 26 24 / 0.32);
@@ -168,20 +153,13 @@
   --color-surface: var(--surface);
   --color-surface-2: var(--surface-2);
   --color-sunken: var(--sunken);
-  --color-overlay: var(--overlay);
-  --color-scrim: var(--scrim);
   --color-fg: var(--fg);
   --color-fg-muted: var(--fg-muted);
   --color-fg-subtle: var(--fg-subtle);
   --color-fg-faint: var(--fg-faint);
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
-  --color-field: var(--field);
   --color-accent: var(--accent);
-  --color-accent-soft: var(--accent-soft);
-  --color-accent-deep: var(--accent-deep);
-  --color-brand: var(--brand);
-  --color-brand-bright: var(--brand-bright);
   --color-violet: var(--violet);
   --color-amber: var(--amber);
   --color-amber-tint: var(--amber-tint);
@@ -190,7 +168,6 @@
   --color-bad: var(--bad);
   --color-bad-solid: var(--bad-solid);
   --color-focus: var(--focus);
-  --color-band: var(--band);
   --shadow-card: var(--elev-card);
   --shadow-raised: var(--elev-raised);
   --shadow-pop: var(--elev-pop);
@@ -247,7 +224,6 @@
   /* ------------------------------------------------------------------------
      Type roles
      - .display-serif  Newsreader: page titles, section headings, key figures
-     - .font-display   Geist: card titles and compact UI headings
      - .font-mono-code Geist Mono: SQL, hashes, measurements
      ------------------------------------------------------------------------ */
   .display-serif,
@@ -261,25 +237,9 @@
     text-wrap: balance;
     color: var(--fg);
   }
-
-  .font-display {
-    font-family: var(--font-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
-    letter-spacing: -0.015em;
-  }
-
   .font-mono-code {
     font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
     font-variant-numeric: tabular-nums;
-  }
-
-  /* Section kicker: small, quiet, sans */
-  .eyebrow {
-    font-family: var(--font-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
-    font-size: 0.75rem;
-    line-height: 1.3;
-    font-weight: 500;
-    text-transform: uppercase;
-    letter-spacing: 0.09em;
   }
 
   /* Text link with a hairline underline that firms up on hover */
@@ -371,12 +331,6 @@
     color: var(--fg);
   }
 
-  /* Neutral label pill (kept under its legacy name for /scenarios) */
-  .purple-glass-pill {
-    background-color: var(--surface);
-    border: 1px solid var(--line);
-  }
-
   .skip-link {
     position: fixed;
     left: 1rem;
@@ -414,12 +368,6 @@
     box-shadow: var(--elev-card);
     transition: border-color 0.2s ease;
   }
-
-  .card-interactive:hover,
-  .card-interactive:focus-within {
-    border-color: var(--line-strong);
-  }
-
   .field {
     width: 100%;
     border-radius: 0.5rem;
@@ -470,11 +418,6 @@
     border: 1px solid color-mix(in oklab, var(--tone) var(--tint-border), transparent);
     background-color: color-mix(in oklab, var(--tone) var(--tint-bg), transparent);
   }
-
-  .tone-text {
-    color: var(--tone-fg);
-  }
-
   /* Makes a card's primary control cover the whole card */
   .stretched::after {
     content: "";
@@ -485,7 +428,7 @@
 
   /* ------------------------------------------------------------------------
      Product chrome: the framed window used for live product previews, plus the
-     small parts every screen shares (badges, keys, dividers, status dots)
+     small parts every screen shares (badges, dividers, status dots)
      ------------------------------------------------------------------------ */
   .window {
     border-radius: 0.875rem;
@@ -525,23 +468,6 @@
     background-color: color-mix(in oklab, var(--tone) var(--tint-bg), transparent);
     color: var(--tone-fg);
   }
-
-  .kbd {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 1.375rem;
-    height: 1.375rem;
-    padding: 0 0.3rem;
-    border-radius: 0.3125rem;
-    border: 1px solid var(--line-strong);
-    background-color: var(--surface-2);
-    color: var(--fg-muted);
-    font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.6875rem;
-    line-height: 1;
-  }
-
   /* Status dot: <span class="dot tone-ok">. Add .dot-live for a running state. */
   .dot {
     display: inline-block;
@@ -599,12 +525,6 @@
     animation: riseIn 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
     animation-delay: calc(var(--i, 0) * 70ms + 40ms);
   }
-
-  /* Packet flow on the live agent pipeline in /playground */
-  .animate-dash-flow {
-    stroke-dasharray: 6 6;
-    animation: dashFlow 1.2s linear infinite;
-  }
 }
 
 @keyframes riseIn {
@@ -615,12 +535,6 @@
   to {
     opacity: 1;
     transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes dashFlow {
-  to {
-    stroke-dashoffset: -40;
   }
 }
 
@@ -658,7 +572,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-dash-flow,
   .rise-in,
   .feed-in,
   .dot-live,
@@ -718,15 +631,6 @@
   mask-image: linear-gradient(to right, transparent 0%, #000 16%, #000 84%, transparent 100%);
   -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 16%, #000 84%, transparent 100%);
   opacity: 0.55;
-}
-
-/* Thin architectural diagonal-hatch strip */
-.blueprint-hatch {
-  background-image: repeating-linear-gradient(
-    -45deg,
-    var(--grid-line) 0 1px,
-    transparent 1px 9px
-  );
 }
 
 @keyframes cursor-blink {

@@ -1,4 +1,4 @@
-# Local report store and build caches never belong in a deployment.
+# Local data and build caches never belong in a deployment.
 .data/
 *.db
 *.db-wal
