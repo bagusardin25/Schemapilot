@@ -95,18 +95,18 @@ Trying beats reading. In an earlier batch, one rule looked like a proper team ch
 ## How it works
 
 ```mermaid
-flowchart LR
-  IN["GitHub link, pasted SQL<br/>or a folder"] --> RB["Rebuild<br/>PostgreSQL in memory"]
-  RB --> PO["Move in<br/>Alice, Sam, a teammate"]
-  PO --> BR["Break in<br/>five people, every table"]
-  BR --> JU{"Judge<br/>which open doors are wrong?"}
-  CA(["Cartographer<br/>AI: what is each table for?"]) -.-> JU
+flowchart TD
+  IN["GitHub link, pasted SQL or a folder"] --> RB["Rebuild the project in PostgreSQL, in memory"]
+  RB --> PO["Move in Alice, Sam and a teammate"]
+  PO --> BR["Break in: five people, every table"]
+  BR --> JU{"Which open doors are wrong?"}
+  CA(["Cartographer, AI<br/>what is each table for?"]) -.-> JU
   JU -- "not clear" --> Q["Ask the developer"]
-  Q -- "close it / leave it open" --> JU
-  JU -- "proven" --> RE(["Repairer<br/>AI, backed by a rule engine"])
-  RE --> G{"Three gates<br/>no AI"}
+  Q -- "close it or leave it open" --> JU
+  JU -- "proven" --> RE(["Repairer, AI<br/>backed by a rule engine"])
+  RE --> G{"Three gates, no AI"}
   G -- "rejected, with the reasons" --> RE
-  G -- "passed" --> OUT["Migration + tested rollback"]
+  G -- "passed" --> OUT["Migration and tested rollback"]
 ```
 
 ### Two AI agents with narrow jobs
