@@ -123,7 +123,7 @@ async function readBoundedText(res: Response, maxBytes: number): Promise<{ text:
   return { text: new TextDecoder().decode(Buffer.concat(chunks)), truncated };
 }
 
-async function ghJson<T>(path: string): Promise<T> {
+export async function ghJson<T>(path: string): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${API}${path}`, { headers: apiHeaders(), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), cache: "no-store" });
@@ -160,7 +160,7 @@ async function ghJson<T>(path: string): Promise<T> {
 }
 
 /** File content from raw.githubusercontent.com, read with a byte cap. Null when missing. */
-async function rawFile(fullName: string, sha: string, path: string, maxBytes: number): Promise<{ text: string; truncated: boolean } | null> {
+export async function rawFile(fullName: string, sha: string, path: string, maxBytes: number): Promise<{ text: string; truncated: boolean } | null> {
   if (!FULL_NAME.test(fullName) || !SHA.test(sha)) return null;
   const segments = path.split("/");
   if (segments.some((s) => !s || s === "." || s === "..")) return null;
@@ -191,7 +191,7 @@ async function rawFile(fullName: string, sha: string, path: string, maxBytes: nu
   return { text: new TextDecoder().decode(Buffer.concat(chunks)), truncated };
 }
 
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
   let next = 0;
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {

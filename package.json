@@ -9,7 +9,8 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test \"tests/**/*.test.ts\"",
-    "audit:ci": "tsx scripts/ci-audit.mts"
+    "audit:ci": "tsx scripts/ci-audit.mts",
+    "check:access": "tsx scripts/access-check.mts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.127",
