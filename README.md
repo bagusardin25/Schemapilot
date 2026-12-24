@@ -1,354 +1,257 @@
-# SchemaPilot
+# Trespass
 
-**The autonomous PostgreSQL migration & workload guard that proves its fixes.**
+**Break into your own Supabase app before a stranger does.**
 
-[![Live App](https://img.shields.io/badge/Live_App-schemapilot--seven.vercel.app-4fae7c?style=flat-square)](https://schemapilot-seven.vercel.app)
+[![Live app](https://img.shields.io/badge/Live_app-schemapilot--seven.vercel.app-4fae7c?style=flat-square)](https://schemapilot-seven.vercel.app)
 [![CI](https://github.com/bagusardin25/Schemapilot/actions/workflows/ci.yml/badge.svg)](https://github.com/bagusardin25/Schemapilot/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-8fb2dc?style=flat-square)](LICENSE)
 
-> **Try it live (no login required):** <https://schemapilot-seven.vercel.app> · Paste any SQL or import a public GitHub PR directly in the browser.  
-> **Demo video:** _YouTube link to be added after final take upload._
+A Supabase app talks to its database straight from the browser, with a key that every visitor can see. The only thing between a stranger and your customers' data is a set of access rules, and today those rules are often written by an AI tool that nobody double-checks.
 
-SchemaPilot audits a PostgreSQL migration together with the queries it has to serve. It replays both inside a throwaway PostgreSQL sandbox ([PGlite](https://pglite.dev), real Postgres compiled to WASM) seeded with tens of thousands of skewed rows. Then it rewrites the migration into a zero-downtime patch with better indexes and queries. No patch counts as fixed until it passes **three deterministic, non-LLM verification gates**. A rejected patch goes back to the optimizer with the exact diagnostic, up to 3 iterations.
+Trespass checks them by breaking in:
 
-- **Lock safety:** finds `ACCESS EXCLUSIVE` hazards, table rewrites and blocking index builds, then rewrites them as expand → backfill → contract with `CONCURRENTLY`, `NOT VALID` + `VALIDATE`, `lock_timeout` and a rollback that is actually executed.
-- **Semantic equivalence:** every READ result set must hash identically (SHA-256 over canonically sorted rows) before and after the patch.
-- **Measured tradeoff:** `EXPLAIN (ANALYZE, BUFFERS)` medians prove the read speedup, and a batched write replay proves the new indexes don't make writes too expensive.
+1. **Rebuild.** It replays your migrations in a throwaway PostgreSQL and moves in two customers who have nothing to do with each other, Alice and Sam.
+2. **Break in.** As a visitor without an account, and as Sam, it really tries to read, change, delete and add Alice's rows in every table.
+3. **Repair.** It writes the access rules that stop what got through.
+4. **Prove.** It breaks in again. The strangers have to be out, and Alice, her teammates and your server have to be able to do everything they could rightly do before.
 
-It runs **without any API key**. When no LLM is configured every agent falls back to a deterministic engine, and the sandbox, gates and proofs run exactly the same.
+You get a migration to run, a rollback that has been tested, and a table of who can do what, before and after. No login, and nothing ever connects to your live database.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/home-dark.png">
-    <img src="docs/screenshots/home-light.png" width="900" alt="SchemaPilot landing page. The hero replays the recorded flash-sale audit: the rewritten migration on the left, the tool trace on the right, and three passed gates below.">
+    <img src="docs/screenshots/home-light.png" width="900" alt="The Trespass start page. A visitor without an account asks for medical_records and gets Alice's diagnosis, prescription and allergies back. Next to it, a table shows that anyone can read, change, delete and add medical records and payments.">
   </picture>
 </p>
 
----
+## Try it in a minute
 
-## Contents
+**In the browser:** open the [live app](https://schemapilot-seven.vercel.app), pick an example or paste the link of a public Supabase project on GitHub.
 
-- [How it works](#how-it-works)
-- [Screenshots](#screenshots)
-- [Recorded results](#recorded-results)
-- [Quick start](#quick-start)
-- [CI & GitHub Actions](#ci--github-actions)
-- [Configuration](#configuration)
-- [HTTP API](#http-api)
-- [The three gates](#the-three-gates)
-- [Project structure](#project-structure)
-- [Deployment](#deployment)
-- [Security & privacy](#security--privacy)
-- [Limitations](#limitations)
-- [License](#license)
+**In the terminal**, without any API key:
+
+```bash
+git clone https://github.com/bagusardin25/Schemapilot.git trespass
+cd trespass
+npm ci
+```
+
+Save this in the same folder as `notes.sql`. It looks harmless, down to the names of its rules:
+
+```sql
+create table public.notes (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id),
+  body text
+);
+alter table public.notes enable row level security;
+create policy "Users can add notes" on public.notes
+  for insert with check (auth.uid() = user_id);
+create policy "Users can view notes" on public.notes
+  for select using (true);
+```
+
+```bash
+npm run check:access -- --file notes.sql --out-sql fix.sql --out-rollback rollback.sql
+```
+
+```text
+Intruder     Tried 16 requests as five different people; 2 got through as a visitor or a stranger.
+Judge        1 proven problem, 0 questions.
+Repairer     The rule engine wrote the rules for notes. [rule-engine]
+  PASS closed: All 2 break-ins that worked before are refused now.
+  PASS still_works: All 6 things the app does for the right people still work.
+  PASS safe_to_ship: 2 statements, access rules only, nothing newly opened, and the rollback restores the original rules.
+
+[high] fixed Anyone on the internet, without logging in, can read other people's notes.
+  The rule "Users can view notes" is always true, so everybody gets through.
+```
+
+`fix.sql` then holds:
+
+```sql
+-- notes: This removes "Users can view notes" and lets owners keep reaching their own rows.
+DROP POLICY "Users can view notes" ON public.notes;
+CREATE POLICY "Owners can read their own notes" ON public.notes FOR SELECT TO authenticated USING ((SELECT auth.uid()) = user_id);
+```
+
+## Does it hold up on real projects?
+
+On 24 December 2026 we ran it on 80 public Supabase projects from GitHub that the engine had not seen before, with the rule engine alone and no AI model. Every reported way in was then compared with the project's own SQL.
+
+| | |
+| --- | --- |
+| Projects that finished | 79 of 80 (the other one creates no table) |
+| Ways in reported | 95 |
+| Held up when compared with the SQL | **88**, in 29 projects |
+| Of those, open without an account | 69 |
+| Of those, closed by a fix that passed all three gates | 84 |
+| Median time per project | 1.4 s on a laptop |
+
+Seven reports were wrong. The causes of four were corrected afterwards and are now covered by [tests](tests/access-judging.test.ts). The projects are not named here, because the doors may still be open. No live database was touched.
+
+Trying beats reading. In an earlier batch, one rule looked like a proper team check. Shortened, it said `exists (… where w.id = workspace_id and wm.user_id = auth.uid())`. Inside that subquery `workspace_id` quietly meant the joined table's column, not the project's. So every customer with a workspace of their own could change everybody's projects. The rule reads correctly, and the rebuilt database still let Sam in.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  IN["Schema DDL + migration + workload<br/>(or a public GitHub PR URL)"] --> PR[ProfilerAgent]
-  PR --> SE["SeederAgent<br/>generate_series() in PGlite"]
-  SE --> BL["Baseline<br/>EXPLAIN ANALYZE + SHA-256 digests"]
-  BL --> LA["LockAuditorAgent<br/>libpg-query AST lock rules"]
-  LA --> OP[OptimizerAgent]
-  OP --> G{"3 deterministic gates"}
-  G -- "REJECTED + diagnostic (max 3 iterations)" --> OP
-  G -- "VERIFIED (or best partial proof)" --> SY["SynthesisAgent<br/>PR review + permalink"]
+  IN["GitHub link, pasted SQL<br/>or a folder"] --> RB["Rebuild<br/>PostgreSQL in memory"]
+  RB --> PO["Move in<br/>Alice, Sam, a teammate"]
+  PO --> BR["Break in<br/>five people, every table"]
+  BR --> JU{"Judge<br/>which open doors are wrong?"}
+  CA(["Cartographer<br/>AI: what is each table for?"]) -.-> JU
+  JU -- "not clear" --> Q["Ask the developer"]
+  Q -- "close it / leave it open" --> JU
+  JU -- "proven" --> RE(["Repairer<br/>AI, backed by a rule engine"])
+  RE --> G{"Three gates<br/>no AI"}
+  G -- "rejected, with the reasons" --> RE
+  G -- "passed" --> OUT["Migration + tested rollback"]
 ```
 
-1. **Profile:** the workload is parsed with PostgreSQL's own grammar (`libpg-query`) into READ and WRITE queries, tables, predicates and foreign keys.
-2. **Seed:** a fresh PGlite instance in a worker thread gets realistic data: 50k rows in the largest table by default, foreign keys skewed toward hot parents, realistic NULL fractions, then `VACUUM ANALYZE`.
-3. **Baseline:** every query is measured on the seeded schema before the migration, and the READ result-set digests are recorded as the ground truth.
-4. **Lock audit:** every statement is classified by lock level and blast radius.
-5. **Optimize:** the model picks the index set and query rewrites. A deterministic assembler writes the expand / contract / rollback SQL, so the patch is lock-safe by construction.
-6. **Verify:** the three gates run in a sandbox restored from the seeded snapshot. A failure sends the exact numbers back to step 5.
-7. **Synthesize:** a ready-to-paste PR review, a downloadable SQL bundle and a `/reports/[id]` permalink.
+### Two AI agents with narrow jobs
 
-Every step streams live to the UI over Server-Sent Events.
+A database can prove who gets in. It cannot know who should. That split decides what a model may do here.
 
-**Agents and models.** Three providers share the work: Gemini, OpenAI and Anthropic, with DeepSeek as an optional fourth. Each agent has a lead (by default Gemini for the Profiler, OpenAI for the LockAuditor and the Optimizer, Anthropic for the Seeder and the Synthesizer) and the others back it up. Calls use AI SDK 7.1 `generateText` + `Output.object` with Zod 4 schemas. A provider error (401, 429, 503, timeout), an object that fails the schema, or an answer the agent's own check rejects moves the call to the next provider, and the trace records why. What fails hard is skipped for the rest of that audit: the whole provider for a rejected key, an empty balance or an unreachable host, only that model for a quota, an unknown model or a timeout (the provider's fast model can then stand in for its reasoning model as a last resort). With the server's own keys the outage is remembered for a few minutes, so the next audits skip it too, and `/api/health` lists what is resting. When a gate rejects a patch, the next Optimizer iteration is led by the next provider, so the retry comes from a different model. When every provider fails, or no key is configured, the deterministic engine answers. Any subset of the keys works.
+| Agent | Job | What keeps it honest |
+| --- | --- | --- |
+| **Cartographer** | Reads names, columns and rules of the tables strangers can reach and says what each table is for: one person, a team, everybody, an inbox, or only the server | Its answer is merged with a rule-based reading. If it doubts that a table is private, the result is a question, not an accusation. It cannot invent an owner that the schema does not have |
+| **Repairer** | Gets the proven problems and the list of things that must keep working, and writes the smallest change per table | Every statement is parsed with PostgreSQL's own grammar and has to be on a short list of access statements. Then the three gates decide |
 
-## Screenshots
+Both answer in a fixed schema (AI SDK structured output with Zod). Everything else is plain code: rebuilding, filling, breaking in, judging the evidence and all three gates. Without an API key the rule engine does both jobs, and the proof is exactly the same.
 
-Both screens show the recorded 3-iteration LLM self-correction run of the SaaS analytics preset. The images follow your GitHub theme.
+### Three gates, and no model has a say
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/playground-dark.png">
-        <img src="docs/screenshots/playground-light.png" alt="Audit playground: SQL inputs and write-budget selector on the left; the 5-agent audit run, 3 gate verdicts, self-correction banner and tool trace on the right.">
-      </picture>
-    </td>
-    <td width="50%" valign="top">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/report-dark.png">
-        <img src="docs/screenshots/report-light.png" alt="Proof report: verdict badge, Download .sql and Copy PR comment actions, executive summary, four headline figures and the three gate verdicts.">
-      </picture>
-    </td>
-  </tr>
-  <tr>
-    <td valign="top"><strong>Audit playground</strong> (<code>/playground</code>). Paste the schema, migration and workload, or import a public pull request, choose Gate 3's write budget, then watch each agent, gate verdict and tool call arrive live.</td>
-    <td valign="top"><strong>Proof report</strong> (<code>/reports/[id]</code>). Headline figures, gate verdicts, self-correction loop timeline &amp; query rewrites, <code>EXPLAIN</code> plans, downloadable zero-downtime SQL bundle, and SHA-256 receipts.</td>
-  </tr>
-</table>
+The fix is applied to the rebuilt project and everybody knocks again.
 
-## Recorded results
-
-The three built-in presets were recorded by the real engine with live LLM agents (`scripts/generate-showcase.mts --llm`). The landing page, `/scenarios` and the preset permalinks display these recordings. Timings are measurements and vary slightly between machines and runs.
-
-| Preset | Read (target query) | Speedup | Write cost (budget) | Lock hazards | Rows seeded | Iterations & models |
-| --- | --- | --- | --- | --- | --- | --- |
-| E-Commerce Flash Sale Lock Disaster | 5.445 → 0.316 ms | 17.2x | +31.8% (budget +75%) | 3 → 0 | 55,000 | 1 (`gemini-4-hydrogen`, `deepseek-v4-flash`, `gpt-6-luna`, `gpt-6.1-sol` · 8,169 tok) |
-| Multi-Tenant SaaS Analytics Bottleneck | 18.929 → 7.762 ms | 2.4x (−85.7% buffers) | +2.2% (budget +25%) | 4 → 0 | 40,025 | 3 · Iter 1 rejected (+92.2%), Iter 2 rejected (+51.1%), Iter 3 verified query-rewrite only (15,506 tok) |
-| Fintech Ledger Migration | 1.936 → 0.050 ms | 38.7x | +47.8% (budget +75%) | 2 → 0 | 30,000 | 1 (`gpt-6-luna`, `deepseek-v4-flash`, `gpt-6.1-sol` · 6,755 tok) |
-
-Without LLM keys, the same closed loop runs in deterministic mode in ~4–7 s per audit on a laptop (seeding takes 170–620 ms).
-
-## Quick start
-
-**Requirements:** Node.js **22.5 or newer** (the report store uses `node:sqlite`; older versions fall back to an in-memory store) and npm.
-
-```bash
-npm install
-cp .env.example .env.local   # optional: every value has a default
-npm run dev
-```
-
-Open <http://localhost:3000>. Pick a preset in the **Playground** and press **Run audit**, or paste your own schema, migration and workload. You can also import a public GitHub pull request.
-
-| Script | What it does |
+| Gate | What has to be true |
 | --- | --- |
-| `npm run dev` | Development server (Turbopack) |
-| `npm run build` | Production build |
-| `npm start` | Production server (honours `PORT`) |
-| `npm run typecheck` | `tsc --noEmit` |
-| `npm test` | 69 unit & end-to-end tests (provider routing, optimizer loop, column type changes under live writes, synthesis anti-hallucination guard, PR importer/HTTP hardening, CI CLI, and live PGlite sandbox audits; no API key needed) |
-| `npm run audit:ci -- ...` | Standalone CI/CLI audit (no running server or external DB required); exits `0` on verified, `1` on partial, `2` on input error |
-| `npx tsx scripts/generate-showcase.mts [--llm] [--budget=N] [presetId]` | Re-records the preset runs into `src/lib/showcase/*.json` |
+| `closed` | Every request that got a stranger in before fails now |
+| `still_works` | Everything the owner, the teammate and the server could rightly do before still succeeds, and so does everything the developer left open on purpose |
+| `safe_to_ship` | Only access rules change, no door opens that was shut, and the rollback restores the old rules exactly. It is run to find out |
 
-## CI & GitHub Actions
+A rejected draft goes back with the exact reasons, up to three times. Each retry is led by the next configured provider, and the last one always belongs to the rule engine. If a table still fails, it is taken out and the rest is proven again. Nothing unproven is offered for download.
 
-SchemaPilot also runs as a standalone CLI inside CI with **no external database or running web server** — PGlite boots in-process inside the runner:
+### Questions instead of false alarms
+
+Some doors are open on purpose. A product list should be public, and colleagues may edit each other's rows. When the evidence points both ways, Trespass asks. You pick **Close it** or **Leave it open**, and the next run follows your answer and proves the result.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/questions-dark.png">
+    <img src="docs/screenshots/questions-light.png" width="820" alt="Two questions from a report. Can anybody create an account in this app? Any signed-up user can add themselves to somebody else's organization without an invitation: close it or leave it open.">
+  </picture>
+</p>
+
+### When something goes wrong
+
+| What happens | What Trespass does |
+| --- | --- |
+| A model times out, runs out of quota or answers nonsense | The next provider is asked, up to four of them. What fails hard is skipped for the rest of the check. If all fail, the rule engine answers |
+| A model writes anything but access rules | The answer is refused before it runs |
+| A migration needs something the sandbox lacks | The statement is retried once its dependencies exist, then skipped and listed in the report. If that leaves a table's rules incomplete, whatever was seen there is a question, never a proven problem |
+| A rule calls itself without end | It is reported as a broken rule, and the rest of the project is still checked |
+| The sandbox hangs | A watchdog stops its worker thread |
+| The visitor closes the tab | The check stops and its sandbox is freed |
+| Too many visitors | Two checks run at a time and twelve can wait. After ten checks an hour a visitor gets the rule engine, after forty a pause |
+
+### State
+
+A check lives in one request. Its database is a [PGlite](https://pglite.dev) instance (PostgreSQL compiled to WebAssembly) in its own worker thread, and it is gone when the check ends. Reports describe open doors, so the server does not store them. The browser that ran the check keeps the last ten, and answers travel behind the `#` of a link, where no server sees them.
+
+## The report
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/report-dark.png">
+    <img src="docs/screenshots/report-light.png" width="820" alt="Report for the example Clinic bookings: 6 ways in, all closed by this fix. A table shows that anyone could read, change, delete and add medical records and payments before, and only the owner or the server can after the fix.">
+  </picture>
+</p>
+
+It shows who can do what in every table, the request behind each way in with the database's answer before and after, the verdict of the three gates, and the SQL to download.
+
+## Run it yourself
+
+You need Node.js 22.5 or newer.
 
 ```bash
-# Audit local SQL files and export the PR review + runnable SQL bundle (rollback commented out)
-npm run audit:ci -- \
-  --schema db/schema.sql \
-  --migration db/migrations/0042.sql \
-  --workload queries/hot.sql \
-  --budget 50 \
-  --out-md schemapilot-review.md \
-  --out-sql schemapilot-patch.sql
-
-# Or audit a public GitHub PR directly (add --llm to use configured provider keys)
-npm run audit:ci -- --pr https://github.com/owner/repo/pull/42 --budget 25 --out-md review.md
+npm ci
+cp .env.example .env.local   # optional: every value has a default
+npm run dev                  # http://localhost:3000
 ```
 
-Exit codes: `0` when all 3 gates pass (`verified`), `1` when the migration fails one or more gates (`partial`, blocking merge), and `2` on invalid SQL or input errors. See [`docs/examples/schemapilot-pr.yml`](docs/examples/schemapilot-pr.yml) for a copy-paste GitHub Actions workflow that runs on every `*.sql` pull request, posts the proof comment via `gh pr comment`, and uploads the verified patch artifact.
+| Command | What it does |
+| --- | --- |
+| `npm run check:access -- --repo <github-url>` | Checks a public project. Also takes `--dir <folder>` or `--file <file.sql>`; `--help` lists the rest |
+| `npm test` | 118 tests, no API key needed. 49 of them cover the access check, most against a real sandbox |
+| `npm run typecheck` / `npm run build` | Types and production build, as in CI |
+| `npm run record:samples -- --llm` | Runs the three examples again and stores the reports shown on the site |
 
-### Writing a workload
+`check:access` exits with `0` when nothing is proven, `1` when there are proven problems and `2` when it could not run, so it can guard a pull request. [docs/examples/trespass.yml](docs/examples/trespass.yml) is a GitHub Actions workflow that does that.
 
-The workload is plain SQL: up to 8 `SELECT` / `INSERT` / `UPDATE` / `DELETE` / `MERGE` statements. A comment of the form `-- [READ Q1] label` or `-- [WRITE W1] label` names a query. Without one, ids are assigned automatically. The statement type always comes from the AST, never from the label. Queries are executed and measured, so use literal values, not `$1` placeholders. A query that can run neither on the current schema nor on the migrated one (a misspelled table, a placeholder) is rejected as an input error before the audit starts. The workload may also be left empty: the audit then covers lock safety, the migrated data and the rollback, and reports no speedup.
+### Configuration
 
-```sql
--- [READ Q1] Customer order history
-SELECT id, status, total_cents FROM orders
-WHERE customer_id = 42 ORDER BY created_at DESC LIMIT 20;
-
--- [WRITE W1] Checkout
-INSERT INTO orders (customer_id, status, total_cents) VALUES (42, 'pending', 1999);
-```
-
-## Configuration
-
-Every setting is optional and read from the environment. [`.env.example`](.env.example) lists all of them with comments. The most important:
+Everything is optional. [`.env.example`](.env.example) has the full list with comments.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `GOOGLE_GENERATIVE_AI_API_KEY` | – | Gemini key |
-| `OPENAI_API_KEY` | – | OpenAI key |
-| `ANTHROPIC_API_KEY` | – | Anthropic key (`sk-ant-…`) |
-| `DEEPSEEK_API_KEY` | – | DeepSeek key (optional: backs the others up) |
-| `SP_LLM_MODE` | `auto` | `off` forces the deterministic engine |
-| `SP_LLM_ROUTING` | `profiler=google,seeder=anthropic,lock_auditor=openai,optimizer=openai,synthesizer=anthropic` | Lead provider per agent; the others back it up |
-| `SP_MODEL_*` | `gemini-4-hydrogen`, `gemini-4-neon`, `gpt-6-luna`, `gpt-6.1-sol`, `claude-haiku-5-5` (both), `deepseek-v4-flash`, `deepseek-v4-pro` | Fast / reasoning model per provider |
-| `SP_RATE_LIMIT_PER_HOUR` | `10` | Guest audits per IP per hour |
-| `SP_BYOK_RATE_LIMIT_PER_HOUR` | `60` | Audits per IP per hour with an `x-byok-key` |
-| `SP_MAX_CONCURRENT_AUDITS` | `2` | Concurrent audits (~500 MB each at peak) |
-| `SP_MAX_QUEUED_AUDITS` | `12` | Audits waiting for a sandbox |
-| `SP_AUDIT_TIMEOUT_MS` | `360000` (`270000` on Vercel) | Hard cap per audit |
-| `SP_STREAM_BUDGET_MS` | `0` = none (`285000` on Vercel) | Cap for one streaming `POST /api/audits` request, queue wait included |
-| `SP_WRITE_BUDGET_PCT` | `75` | Default Gate 3 write-cost budget (see [below](#the-three-gates)); an audit can bring its own |
-| `SP_DEFAULT_ROWS` | `50000` | Rows in the largest table (capped at 60k) |
-| `SP_STATEMENT_TIMEOUT_MS` | `15000` | Per-call sandbox watchdog |
-| `SP_DB_PATH` | `.data/schemapilot.db` | SQLite file for saved reports |
-| `SP_TRUSTED_PROXY_HOPS` / `SP_CLIENT_IP_HEADER` | `1` / – | How the client IP is read behind a proxy |
-| `GITHUB_TOKEN` | – | Raises GitHub's API limit from 60 to 5,000 requests/hour |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `DEEPSEEK_API_KEY` | none | Any subset turns the AI agents on |
+| `SP_LLM_ROUTING` | `cartographer=anthropic,repairer=openai` | Who leads each agent. The others back it up |
+| `SP_LLM_MODE` | `auto` | `off` uses the rule engine only |
+| `GITHUB_TOKEN` | none | Raises GitHub's limit from 60 to 5,000 requests an hour. A check from a link needs three |
+| `SP_CHECKS_PER_HOUR` / `SP_RATE_LIMIT_PER_HOUR` | `40` / `10` | Checks per visitor and hour, and how many of them may use AI |
+| `SP_MAX_CONCURRENT_AUDITS` / `SP_MAX_QUEUED_AUDITS` | `2` / `12` | Checks at a time, and how many may wait |
 
-## HTTP API
+### HTTP API
 
-All endpoints return JSON. Errors have the shape `{ "error": { "code": "...", "message": "..." } }`.
-
-| Method | Path | Description |
-| --- | --- | --- |
-| `GET` | `/api/presets` | The built-in scenarios with their SQL and recorded report ids |
-| `POST` | `/api/github/pr-diff` | `{ "prUrl": "https://github.com/owner/repo/pull/123" }` returns migration, schema and workload SQL extracted from a public PR |
-| `POST` | `/api/audits` | Validates and queues an audit. With `Accept: text/event-stream` the response is the run's event stream; otherwise `202` with stream and report URLs |
-| `GET` | `/api/audits/{id}/stream` | Server-Sent Events of a run started with the `202` form (resumable, single server only) |
-| `GET` | `/api/audits/{id}` | Status of a live run or a saved report |
-| `DELETE` | `/api/audits/{id}` | Cancels a queued or running audit |
-| `GET` | `/api/health` | PGlite probe, SQL parser, LLM providers, queue and limits (`?deep=1` re-probes PGlite) |
-
-### Running an audit
+`POST /api/checks` takes exactly one of `repo`, `sample` (`clinic-bookings`, `online-shop`, `team-invoices`) or `sql`, and answers with the check itself as server-sent events.
 
 ```bash
-curl -s -X POST http://localhost:3000/api/audits \
+curl -N -X POST http://localhost:3000/api/checks \
   -H 'content-type: application/json' \
-  -d '{
-    "schemaSql": "CREATE TABLE orders (id bigserial PRIMARY KEY, customer_id bigint NOT NULL, status text NOT NULL, total_cents int NOT NULL, created_at timestamptz NOT NULL DEFAULT now());",
-    "migrationSql": "CREATE INDEX idx_orders_customer ON orders (customer_id);",
-    "workloadSql": "SELECT id, status FROM orders WHERE customer_id = 42 ORDER BY created_at DESC LIMIT 20;"
-  }'
+  -d '{"sample": "online-shop"}'
 ```
 
-```json
-{
-  "auditId": "AfYvWHffASH0",
-  "status": "running",
-  "queuePosition": 0,
-  "title": "Custom migration audit",
-  "presetId": null,
-  "llm": { "source": "deterministic", "provider": null },
-  "streamUrl": "/api/audits/AfYvWHffASH0/stream",
-  "statusUrl": "/api/audits/AfYvWHffASH0",
-  "reportUrl": "/reports/AfYvWHffASH0"
-}
-```
+Each event is one JSON `data:` line. The types are `accepted`, `queued`, `source`, `stage`, `note` (what an agent did), `gates`, and at the end `done` with the report or `error` with a code and a message. Closing the connection cancels the check.
 
-That exact request finishes as `verified` in one iteration. `Q1` goes from 1.76 ms before the migration to 0.10 ms after it (17.2x). The patch keeps the migration's index but builds it `CONCURRENTLY`, so writes are never blocked during the build.
+Two optional fields carry what only you know: `"signup": "open" | "closed"`, and `"answers"`, for example `{"notes:leak": "close"}`. Bad input is refused before a sandbox starts, with a status code and `{"error": {"code": "…", "message": "…"}}`. `GET /api/health` reports the sandbox, the providers and the limits.
 
-Optional body fields are `presetId`, `prUrl` and `writeBudgetPct` (an integer from 10 to 200: this audit's Gate 3 write budget, in place of the server's default). Each SQL field is limited to 50 KB. Invalid SQL is rejected before anything runs, with `400 invalid_sql` and the offending field, line and column.
+### Deploy
 
-To use your own LLM key for one audit, send it in the `x-byok-key` header (`AIza…` for Gemini, `sk-ant-…` for Anthropic, `sk-…` for OpenAI or DeepSeek). OpenAI and DeepSeek keys share the `sk-` prefix, so name the provider in `x-byok-provider` (`gemini`, `openai`, `anthropic` or `deepseek`); without it a plain `sk-` key is treated as OpenAI.
+It is one Next.js app. On Vercel it runs on the Hobby plan: a check is a single streaming request that stops after 270 seconds, and PGlite is traced into the function by `next.config.ts`. On a long-lived server, use `npm run build` and `npm start`. Rate limits and the queue live in memory, so they count per instance.
 
-### Streaming
+## What it does not do
 
-The playground uses the stream form: the same `POST /api/audits` with `Accept: text/event-stream` (or `?stream=1`) answers with the run's Server-Sent Events instead of `202`.
-
-```bash
-curl -N -X POST http://localhost:3000/api/audits   -H 'content-type: application/json'   -H 'accept: text/event-stream'   -d @audit.json
-```
-
-The first frame is `event: accepted`, carrying the same JSON as the `202` body. Each later event is a JSON `data:` line with a sequence number as its SSE `id`. Event types are `audit_started`, `queued`, `stage_changed`, `agent_status`, `agent_thought`, `tool_executed`, `gate_verdict`, `retry_triggered`, `telemetry`, and finally `audit_completed` or `audit_error`. In this form `audit_completed` also carries the full `report`.
-
-Closing the connection cancels the audit. The audit and its events share one request, so this form also works on serverless hosts.
-
-With the `202` form, follow the run at its `streamUrl`:
-
-```bash
-curl -N http://localhost:3000/api/audits/AfYvWHffASH0/stream
-```
-
-A reconnect with `Last-Event-ID` (or `?after=<seq>`) replays only the missed events. Once the run has ended and everything has been delivered, the endpoint answers `204` so `EventSource` stops retrying. The run lives in the server's memory, so every request has to reach the same process (a single long-running server).
-
-In both forms, a request refused before the audit starts (validation, rate limit, full queue) gets a JSON error with one of the status codes below.
-
-### Status codes
-
-| Status | Codes |
-| --- | --- |
-| `400` | `invalid_json`, `invalid_request`, `invalid_sql`, `invalid_byok_key`, `invalid_pr_url` |
-| `403` | `github_forbidden` (private or blocked repository) |
-| `404` | `not_found`, `pr_not_found` |
-| `409` | `already_finished` (cancelling a finished audit) |
-| `413` | `payload_too_large`, `input_too_large` |
-| `429` | `rate_limited` (with `Retry-After` and `X-RateLimit-*` headers) |
-| `502` / `503` | `github_*` upstream errors, `sandboxes_busy` (queue full) |
-
-## The three gates
-
-| Gate | What must hold |
-| --- | --- |
-| **1 · Lock & Rollback** | No blocking lock in the expand, contract or rollback SQL (AST rules). The patch then runs live, expand → contract, with table-rewrite detection. The migration's intent must still be covered (a `UNIQUE` index can never be traded for write cost), and the rollback is replayed and must restore the seeded schema and data, including rows written after a column swap. |
-| **2 · SHA-256 Equivalence** | Every READ returns identical rows (SHA-256 over canonically sorted result sets) for the migration as written and for the patch. WRITE receipts (success + affected rows) and table fingerprints must match too, and every WRITE must also succeed between the expand and contract phases. |
-| **3 · Read/Write Tradeoff** | Median of 3 `EXPLAIN (ANALYZE, BUFFERS)`, taken before and after the patch in the same sandbox: the target READ is ≥ 1.5x faster **or** touches ≥ 30% fewer buffers, and no other READ slows by more than 25%. WRITEs replay as 500-row batches, bracketed before / after / after-rollback in the same sandbox. Their per-row executor cost may rise by at most **+75%**. |
-
-**About the write budget.** The original spec said "+25%" for statement latency. SchemaPilot measures executor-level cost per row, which leaves out parsing, commit, WAL flush and network. At that level the relative cost of an index is far larger: one index that is genuinely needed measures +25–40% on a table that already has several indexes, and +50–60% on a narrow table with only a primary key. Four overlapping indexes measure +90–100%. A 75% budget admits one well-chosen index anywhere and still rejects redundant index sets. Tune the default with `SP_WRITE_BUDGET_PCT`, or set it per audit: the playground offers +25%, +50% and +75%, and the API takes `writeBudgetPct`. The optimizer plans against the same budget Gate 3 enforces, so a tighter one makes it pick lighter indexes, and when a patch still measures over the budget the gate rejects it and the loop tries again.
-
-If no iteration passes every gate, the audit ends with a **partial proof**: the best iteration, clearly labelled, with the gates it failed.
+- **Not covered yet:** database functions called over the API, storage buckets, Edge Functions, and roles that an app reads from signup metadata. A clean result means that strangers stayed out of your tables and views, not that the whole app is safe.
+- **It reads migrations, not your live database.** If you change rules in the dashboard, run `supabase db pull` first.
+- **It can be wrong.** In the field test 7 of 95 reports were. Rows that are addressed to a role instead of a person are a known cause.
+- **With AI on, schema leaves the server.** Names, columns and rules of the tables strangers can reach go to the model provider. Rows never do: all of them are made up. `SP_LLM_MODE=off` keeps everything local.
+- Check projects that are yours or that you look after.
 
 ## Project structure
 
-```
+```text
 src/
-├── app/
-│   ├── api/                  # Route handlers (audits, stream, presets, PR import, health)
-│   ├── playground/           # Live audit console
-│   ├── scenarios/            # Preset gallery
-│   ├── architecture/         # Engineering deep-dive + live /api/health panel
-│   └── reports/[id]/         # Shareable proof reports
-├── components/               # UI (landing, playground, architecture, shared)
-├── lib/                      # Shared types, presets, SSE event contract, recorded showcases
-└── server/
-    ├── agents/               # Profiler, Seeder, LockAuditor, Optimizer, Synthesizer
-    ├── engine/               # Deterministic engine: seeder, lock rules, advisor, rewrites, gates
-    ├── llm/                  # Provider routing (Gemini, OpenAI, Anthropic, DeepSeek) with structured output
-    ├── orchestrator/         # Closed loop, run registry/queue, report assembly
-    ├── sandbox/              # PGlite worker thread + watchdog client
-    ├── sql/                  # libpg-query parsing and workload analysis
-    ├── github.ts             # Public PR import
-    ├── rate-limit.ts         # Sliding-window limiter
-    ├── store.ts              # SQLite report store
-    └── health.ts             # Health snapshot
-scripts/
-├── ci-audit.mts              # Standalone CI/CLI migration auditor
-├── generate-showcase.mts     # Records the preset runs
-└── vercel-env-push.mjs       # Pushes local secrets to Vercel
-docs/
-├── examples/schemapilot-pr.yml # Copy-paste GitHub Actions PR workflow
-└── screenshots/              # Images used in this README
+  app/                  pages, and the routes /api/checks and /api/health
+  components/check/     check page, report, questions
+  lib/samples/          the three example projects and their recorded reports
+  server/
+    access/             the engine: rebuild, populate, probes, intent, findings, repair, verify
+    agents/             cartographer.ts and repairer.ts
+    llm/                provider routing and structured output
+    sandbox/            PGlite worker thread and watchdog
+    sql/                PostgreSQL's own parser
+scripts/access-check.mts   the command line tool
+tests/access-*.test.ts     tests of the access check
 ```
 
-## Deployment
+**About the name of this repository.** All code was written during the submission window, starting on 5 December 2026. The entry began as SchemaPilot, a checker for risky database migrations, and became Trespass on 24 December. The repository and the web address keep the old name. Trespass reuses its sandbox, SQL parser and provider routing. The rest of the old engine is still here (`src/server/engine`, `src/server/orchestrator`, five of the agents, `/api/audits`), but no page uses it.
 
-SchemaPilot is a single Next.js 16.5 app. It runs as a long-lived Node.js server, or as Vercel functions using the stream form of the API.
+## Credits
 
-### Long-lived server (Railway, Render, Fly.io, a VM)
+Built on [Next.js](https://nextjs.org), [React](https://react.dev), [Tailwind CSS](https://tailwindcss.com), [Motion](https://motion.dev), [Lucide](https://lucide.dev), [clsx](https://github.com/lukeed/clsx), [tailwind-merge](https://github.com/dcastil/tailwind-merge) and [Zod](https://zod.dev) (MIT or ISC), and on the [AI SDK](https://ai-sdk.dev), [PGlite](https://pglite.dev) and TypeScript (Apache 2.0). SQL is parsed by [libpg-query](https://www.npmjs.com/package/libpg-query) (MIT), which wraps [libpg_query](https://github.com/pganalyze/libpg_query) by pganalyze (BSD) and with it PostgreSQL's own parser. Fonts: Geist, Geist Mono and Newsreader (SIL Open Font License). Models by Anthropic, OpenAI, Google and DeepSeek are called over their APIs. The three example projects were written for this site.
 
-1. Build with `npm run build` and start with `npm start`. `next start` listens on `PORT`.
-2. Mount a persistent volume and point `SP_DB_PATH` at it. Otherwise saved reports disappear on redeploy.
-3. Plan about 500 MB of RAM per concurrent audit on top of ~100 MB for the idle app. Measured peaks are ~630 MB with one audit and ~1 GB with two (`SP_MAX_CONCURRENT_AUDITS`, default 2), so give the default setting at least 2 GB.
-4. Behind a proxy, set `SP_TRUSTED_PROXY_HOPS` (or `SP_CLIENT_IP_HEADER`) so rate limiting sees real client IPs.
-5. Optionally add the LLM keys and `GITHUB_TOKEN`.
-
-### Vercel
-
-The playground runs each audit inside one streaming `POST /api/audits` request, so an audit fits in a single function invocation:
-
-- The route sets `maxDuration = 300`, the Hobby maximum. On Vercel (`VERCEL=1`) an audit is capped at 270 s and the request at 285 s, so the client gets an `audit_error` before the platform cuts the connection.
-- The filesystem is read-only, so the report store falls back to memory and lasts only as long as one function instance. The browser that ran an audit keeps its last 10 reports in `localStorage`, and `/reports/{id}` and "Re-run" fall back to that copy. Anyone else opening that link sees "Report not found". The recorded preset reports always work.
-- The queue, the rate limits and the `202` + `GET …/stream` form are per instance. Requests can land on different instances, so use the stream form there.
-- A function has 2 GB of memory, enough for the default two concurrent audits per instance.
-- `next.config.ts` traces the PGlite worker and PGlite's runtime files into the functions, because they are loaded by path and the bundler can't see them.
-
-Measured on a Vercel preview: PGlite boots cold in ~3.9 s, and the SaaS preset finished `verified` in ~16 s. Shared function CPUs make timings noisier than a dedicated machine, so a write cost close to the 75% budget can pass on one run and fail on the next.
-
-## Security & privacy
-
-- SchemaPilot never connects to your database. It only sees the SQL you paste or import.
-- A BYOK key travels only in the `x-byok-key` header of one audit request. It is never logged, stored on disk or written into reports.
-- Every audit runs in its own in-memory PGlite instance, which is closed when the audit ends.
-- Input is capped (50 KB per field, 8 workload statements), and SQL is parsed before anything executes.
-
-## Limitations
-
-- PGlite ships PostgreSQL's contrib extensions (`pg_trgm`, `citext`, `uuid-ossp`, `pgcrypto`, `hstore`, `ltree` and more), but **not pgvector or PostGIS**. Schemas that depend on them can't be audited yet.
-- The advisor doesn't yet design JSONB expression indexes or `IS NULL` partial-index predicates.
-- Numbers in LLM-written summaries are checked against the measurements, but qualitative claims are not.
-- Rate limits live in process memory: they reset on restart and aren't shared across instances.
-- On serverless hosts a finished audit's report survives only in the browser that ran it (see [Vercel](#vercel)).
-- PR import works with public repositories only. Without `GITHUB_TOKEN` the server is limited to 60 GitHub API requests per hour.
+Trespass is not affiliated with Supabase.
 
 ## License
 
