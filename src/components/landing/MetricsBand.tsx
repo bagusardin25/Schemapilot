@@ -53,7 +53,7 @@ export function MetricsBand() {
           ))}
         </dl>
         <p className="border-t border-line py-4 text-[13px] leading-relaxed text-fg-subtle">
-          Our own test on {T.date}: {T.projects} public GitHub projects the engine had not seen before, each rebuilt from its migration files. We did not touch their live databases, and we do not name them.
+          Our own test on {T.date}: {T.projects} public GitHub projects the engine had not seen before, each rebuilt from its migration files. It reported {T.reported} ways in. We read every one against the project&apos;s SQL and count the {T.waysIn} that held up. We did not touch any live database, and we do not name the projects.
         </p>
       </div>
     </section>

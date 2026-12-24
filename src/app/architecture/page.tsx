@@ -79,7 +79,7 @@ const STACK = [
 const LOOP = `// src/server/access/check.ts, abridged
 const results = await runProbes(sb, cat, buildProbes(cat, pop));       // knock on every door
 const { intents } = await runCartographer(llm, cat, results, byRules); // what is each table for?
-const { findings } = findLeaks(cat, pop, intents, results, uncertain); // which open doors are wrong?
+const { findings } = findLeaks(cat, pop, intents, results, answers);   // which open doors are wrong?
 
 for (let i = 1; i <= 3 && open.length; i++) {
   // The model gets the first two tries; the last one always belongs to the rule engine.

@@ -17,6 +17,10 @@ const QUESTIONS: { q: string; a: ReactNode }[] = [
     a: "You do not have to. A fix is only shown after it passed three tests that no model takes part in: every break-in fails, everything the right people could do still works, and the rollback restores the old rules exactly. A model may only write access rules; anything else it writes is refused before it runs.",
   },
   {
+    q: "What if a door is open on purpose?",
+    a: "Then say so. Some tables are meant for everybody, and a database cannot tell which. Where it is not obvious, the report asks instead of accusing. Answer \"leave it open\" or \"close it\", run it again, and the fix follows your answer.",
+  },
+  {
     q: "Supabase already warns me about missing rules. Why this?",
     a: "Its advisor reads your settings and flags tables with protection switched off, among other things. It reads; it does not log in as another customer and try. This does, and it hands you a fix that has been tried too.",
   },
