@@ -113,6 +113,7 @@ export async function healthSnapshot(opts: { deep?: boolean } = {}) {
     queue: { active: queue.active, queued: queue.queued, maxConcurrent: config.maxConcurrentAudits, maxQueued: config.maxQueuedAudits },
     sandboxes: { ...sandboxStats },
     limits: {
+      checksPerHourPerIp: config.checksPerHour,
       auditsPerHourPerIp: config.rateLimitPerHour,
       byokAuditsPerHourPerIp: config.byokRateLimitPerHour,
       maxInputBytes: config.maxInputBytes,

@@ -42,6 +42,8 @@ export const config = {
   rateLimitPerHour: int(process.env.SP_RATE_LIMIT_PER_HOUR, 10, 1),
   /** Requests that bring their own key get a looser anti-abuse ceiling. */
   byokRateLimitPerHour: int(process.env.SP_BYOK_RATE_LIMIT_PER_HOUR, 60, 1),
+  /** Access checks per IP per hour; past `rateLimitPerHour` they run on the rule engine alone. */
+  checksPerHour: int(process.env.SP_CHECKS_PER_HOUR, 40, 1),
   maxWorkloadQueries: 8,
   maxInputBytes: 50_000,
   /** Hard ceiling for one audit, LLM calls included; the run is cancelled past it. */

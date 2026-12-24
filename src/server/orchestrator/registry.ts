@@ -7,8 +7,13 @@ import { AuditRun } from "./run";
  * Stored on globalThis so dev-server hot reloads keep in-flight audits reachable.
  */
 
+/** Anything that can wait for a sandbox: it only has to hear its place in the queue. */
+export interface Queued {
+  emit(event: { type: "queued"; position: number }): unknown;
+}
+
 interface Waiting {
-  run: AuditRun;
+  run: Queued;
   start: () => void;
 }
 
@@ -24,7 +29,7 @@ class AuditQueue {
     return this.active < config.maxConcurrentAudits || this.waiting.length < config.maxQueuedAudits;
   }
 
-  enqueue(run: AuditRun, task: () => Promise<void>): void {
+  enqueue(run: Queued, task: () => Promise<void>): void {
     const start = () => {
       this.active++;
       task()
@@ -42,7 +47,7 @@ class AuditQueue {
   }
 
   /** Removes a run that has not started yet. */
-  drop(run: AuditRun): boolean {
+  drop(run: Queued): boolean {
     const i = this.waiting.findIndex((w) => w.run === run);
     if (i < 0) return false;
     this.waiting.splice(i, 1);

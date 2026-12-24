@@ -22,6 +22,48 @@ export const sseFrame = (e: AuditStreamEvent) => `id: ${e.seq}\ndata: ${JSON.str
 /** A named event outside the run's numbered log (no `id:`, so it never moves Last-Event-ID). */
 export const sseNamed = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
+/**
+ * A stream for work that lives exactly as long as its own request: `send` writes one event,
+ * `close` ends the stream, and `onAbandon` runs once if the client leaves first.
+ */
+export function openEventStream<E>(signal: AbortSignal, onAbandon: () => void): { stream: ReadableStream<Uint8Array>; send: (event: E) => void; close: () => void } {
+  let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+  let closed = false;
+  const write = (text: string) => {
+    if (closed || !controller) return;
+    try {
+      controller.enqueue(enc.encode(text));
+    } catch {
+      end(true);
+    }
+  };
+  const heartbeat = setInterval(() => write(`: keep-alive\n\n`), HEARTBEAT_MS);
+  const onAbort = () => end(true);
+  const end = (abandoned: boolean) => {
+    if (closed) return;
+    closed = true;
+    clearInterval(heartbeat);
+    signal.removeEventListener("abort", onAbort);
+    try {
+      controller?.close();
+    } catch {
+      // already closed by the consumer
+    }
+    if (abandoned) onAbandon();
+  };
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c;
+    },
+    cancel() {
+      end(true);
+    },
+  });
+  if (signal.aborted) end(true);
+  else signal.addEventListener("abort", onAbort);
+  return { stream, send: (event) => write(`data: ${JSON.stringify(event)}\n\n`), close: () => end(false) };
+}
+
 interface RunStreamOptions {
   /** Replay the run's log after this sequence number before delivering live events. */
   afterSeq: number;

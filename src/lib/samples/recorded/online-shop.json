@@ -1,0 +1,698 @@
+{
+ "id": "online-shop",
+ "title": "Online shop",
+ "source": {
+  "kind": "sample",
+  "sample": "online-shop",
+  "files": 4
+ },
+ "activity": [
+  {
+   "agent": "Builder",
+   "message": "Rebuilt 6 tables from 4 migration files; 27 of 27 access-related statements ran."
+  },
+  {
+   "agent": "Builder",
+   "message": "Moved in two unrelated customers, Alice and Sam, with 12 rows between them."
+  },
+  {
+   "agent": "Intruder",
+   "message": "Tried 101 requests as five different people; 9 got through as a visitor or a stranger.",
+   "ms": 57
+  },
+  {
+   "agent": "Cartographer",
+   "model": "claude-haiku-5-5",
+   "ms": 3288,
+   "message": "Decided what 4 reachable tables are for.",
+   "detail": "newsletter_subscribers: inbox. Strangers sign up by giving their email, and only the team should read the list; the rule only allows inserting.\nproducts: public. Product listings are meant for everyone to browse, and only admins can change them.\nprofiles: personal. Each profile belongs to one user and holds their personal details; the email column is personal too, even though it is not the owner key.\nreviews: public. Reviews are written by customers but shown to everyone on product pages; only the author may create their own."
+  },
+  {
+   "agent": "Judge",
+   "message": "2 proven problems, 0 questions."
+  },
+  {
+   "agent": "Repairer",
+   "model": "claude-haiku-5-5",
+   "ms": 4995,
+   "message": "Wrote new rules for order_overview, profiles.",
+   "detail": "ALTER VIEW public.order_overview SET (security_invoker = on);\nREVOKE UPDATE ON public.profiles FROM anon, authenticated;\nGRANT UPDATE (email, full_name) ON public.profiles TO authenticated;"
+  }
+ ],
+ "createdAt": "2026-12-24T00:14:05.622Z",
+ "status": "fixed",
+ "tables": [
+  {
+   "table": "newsletter_subscribers",
+   "kind": "table",
+   "class": "inbox",
+   "reason": "Strangers sign up by giving their email, and only the team should read the list; the rule only allows inserting.",
+   "sure": true,
+   "sensitive": [
+    "email"
+   ],
+   "visitor": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": true,
+     "after": true,
+     "intended": true
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": true,
+     "after": true,
+     "intended": true
+    }
+   },
+   "owner": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "add": {
+     "before": true,
+     "after": true,
+     "intended": true
+    }
+   }
+  },
+  {
+   "table": "order_items",
+   "kind": "table",
+   "class": "personal",
+   "reason": "Every row has an owner.",
+   "sure": true,
+   "sensitive": [],
+   "visitor": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": true
+    }
+   }
+  },
+  {
+   "table": "order_overview",
+   "kind": "view",
+   "class": "view",
+   "reason": "",
+   "sure": true,
+   "sensitive": [],
+   "visitor": {
+    "read": {
+     "before": true,
+     "after": false,
+     "intended": true
+    },
+    "change": null,
+    "delete": null,
+    "add": null
+   },
+   "stranger": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": null,
+    "delete": null,
+    "add": null
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": null,
+    "delete": null,
+    "add": null
+   }
+  },
+  {
+   "table": "orders",
+   "kind": "table",
+   "class": "personal",
+   "reason": "Every row has an owner.",
+   "sure": true,
+   "sensitive": [
+    "shipping_address",
+    "phone"
+   ],
+   "visitor": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "add": {
+     "before": true,
+     "after": true,
+     "intended": true
+    }
+   }
+  },
+  {
+   "table": "products",
+   "kind": "table",
+   "class": "public",
+   "reason": "Product listings are meant for everyone to browse, and only admins can change them.",
+   "sure": true,
+   "sensitive": [],
+   "visitor": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": true
+    }
+   }
+  },
+  {
+   "table": "profiles",
+   "kind": "table",
+   "class": "personal",
+   "reason": "Each profile belongs to one user and holds their personal details; the email column is personal too, even though it is not the owner key.",
+   "sure": true,
+   "sensitive": [
+    "email"
+   ],
+   "visitor": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": true
+    }
+   }
+  },
+  {
+   "table": "reviews",
+   "kind": "table",
+   "class": "public",
+   "reason": "Reviews are written by customers but shown to everyone on product pages; only the author may create their own.",
+   "sure": true,
+   "sensitive": [],
+   "visitor": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "add": {
+     "before": true,
+     "after": true,
+     "intended": true
+    }
+   }
+  }
+ ],
+ "findings": [
+  {
+   "table": "order_overview",
+   "severity": "critical",
+   "kind": "view_bypass",
+   "title": "Anyone on the internet, without logging in, can read other people's orders and profiles through the view order_overview.",
+   "cause": "The view runs with its creator's rights, so the rules on the tables behind it are skipped.",
+   "probes": [
+    "visitor:read:order_overview:default:",
+    "stranger:read:order_overview:default:"
+   ],
+   "actors": [
+    "visitor",
+    "stranger"
+   ],
+   "ops": [
+    "read"
+   ],
+   "columns": [
+    "email",
+    "phone",
+    "shipping_address"
+   ],
+   "policies": [],
+   "sure": true,
+   "id": "order_overview:view_bypass",
+   "fixed": true,
+   "breakIn": {
+    "actor": "visitor",
+    "op": "read",
+    "sql": "select * from order_overview",
+    "before": {
+     "rows": 2,
+     "row": {
+      "id": "a255cba5-0ff7-45c9-9d65-7a8cb3f1d0b8",
+      "email": "alice@example.com",
+      "phone": "+1 555 0100",
+      "status": "pending",
+      "full_name": "Alice Tan",
+      "created_at": "2026-12-24T00:13:56.855+00:00",
+      "total_cents": 250,
+      "shipping_address": "12 Sample Street"
+     }
+    },
+    "after": {
+     "rows": 0,
+     "refused": null
+    }
+   }
+  },
+  {
+   "table": "profiles",
+   "severity": "critical",
+   "kind": "self_promotion",
+   "title": "Any signed-up user can make themselves an admin by editing role on their own profiles row.",
+   "cause": "People may edit their own row, and nothing limits which columns they may edit.",
+   "probes": [
+    "stranger:change:profiles:default:role"
+   ],
+   "actors": [
+    "stranger"
+   ],
+   "ops": [
+    "change"
+   ],
+   "columns": [
+    "role"
+   ],
+   "policies": [
+    "Users can update own profile"
+   ],
+   "sure": true,
+   "id": "profiles:self_promotion",
+   "fixed": true,
+   "breakIn": {
+    "actor": "stranger",
+    "op": "change",
+    "sql": "update profiles set role = 'admin' where id = auth.uid()",
+    "before": {
+     "rows": 1,
+     "row": null
+    },
+    "after": {
+     "rows": 0,
+     "refused": "permission denied for table profiles"
+    }
+   }
+  }
+ ],
+ "broken": [],
+ "fixes": [
+  {
+   "table": "order_overview",
+   "statements": [
+    "ALTER VIEW public.order_overview SET (security_invoker = on)"
+   ],
+   "summary": "The order overview view will check the permissions of the person reading it instead of its creator, so the table rules protect the private order and contact details again and each customer still sees their own orders.",
+   "author": "llm",
+   "model": "claude-haiku-5-5"
+  },
+  {
+   "table": "profiles",
+   "statements": [
+    "REVOKE UPDATE ON public.profiles FROM anon, authenticated",
+    "GRANT UPDATE (email, full_name) ON public.profiles TO authenticated"
+   ],
+   "summary": "Users can still edit only their own profile's name and email, but they can no longer change their role or any other protected field, so nobody can make themselves an admin.",
+   "author": "llm",
+   "model": "claude-haiku-5-5"
+  }
+ ],
+ "gates": [
+  {
+   "gate": "closed",
+   "passed": true,
+   "checked": 3,
+   "reason": "All 3 break-ins that worked before are refused now.",
+   "failures": []
+  },
+  {
+   "gate": "still_works",
+   "passed": true,
+   "checked": 41,
+   "reason": "All 41 things the app does for the right people still work.",
+   "failures": []
+  },
+  {
+   "gate": "safe_to_ship",
+   "passed": true,
+   "checked": 3,
+   "reason": "3 statements, access rules only, nothing newly opened, and the rollback restores the original rules.",
+   "failures": []
+  }
+ ],
+ "iterations": [
+  {
+   "iteration": 1,
+   "author": "llm",
+   "passed": true,
+   "failures": []
+  }
+ ],
+ "migration": "-- order_overview: The order overview view will check the permissions of the person reading it instead of its creator, so the table rules protect the private order and contact details again and each customer still sees their own orders.\nALTER VIEW public.order_overview SET (security_invoker = on);\n\n-- profiles: Users can still edit only their own profile's name and email, but they can no longer change their role or any other protected field, so nobody can make themselves an admin.\nREVOKE UPDATE ON public.profiles FROM anon, authenticated;\nGRANT UPDATE (email, full_name) ON public.profiles TO authenticated;",
+ "rollback": "ALTER VIEW public.order_overview RESET (security_invoker);\nREVOKE ALL ON public.profiles FROM PUBLIC, anon, authenticated, service_role;\nGRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON public.profiles TO anon;\nGRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON public.profiles TO authenticated;\nGRANT DELETE, INSERT, MAINTAIN, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE ON public.profiles TO service_role;",
+ "appChanges": [],
+ "rebuild": {
+  "files": 4,
+  "statements": 27,
+  "relevant": 27,
+  "relevantApplied": 27,
+  "issues": []
+ },
+ "unfilled": [],
+ "stats": {
+  "tables": 6,
+  "attempts": 101,
+  "attemptsAfter": 101,
+  "durationMs": 9709,
+  "tokens": 3789,
+  "models": [
+   "claude-haiku-5-5"
+  ]
+ }
+}
