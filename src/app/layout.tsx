@@ -36,7 +36,7 @@ const siteUrl =
   process.env.NEXT_PUBLIC_SITE_URL ??
   (process.env.VERCEL_PROJECT_PRODUCTION_URL
     ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-    : "https://schemapilot-seven.vercel.app");
+    : "https://trespass-app.vercel.app");
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),

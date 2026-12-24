@@ -22,7 +22,7 @@ jobs:
       - name: Get Trespass
         uses: actions/checkout@v4
         with:
-          repository: bagusardin25/Schemapilot
+          repository: bagusardin25/trespass
           path: .trespass
 
       - uses: actions/setup-node@v4
