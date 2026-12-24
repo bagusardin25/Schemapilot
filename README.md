@@ -183,7 +183,7 @@ npm run dev                  # http://localhost:3000
 | Command | What it does |
 | --- | --- |
 | `npm run check:access -- --repo <github-url>` | Checks a public project. Also takes `--dir <folder>` or `--file <file.sql>`; `--help` lists the rest |
-| `npm test` | 118 tests, no API key needed. 49 of them cover the access check, most against a real sandbox |
+| `npm test` | 67 tests, no API key needed. Most run whole checks against a real sandbox |
 | `npm run typecheck` / `npm run build` | Types and production build, as in CI |
 | `npm run record:samples -- --llm` | Runs the three examples again and stores the reports shown on the site |
 
@@ -199,8 +199,8 @@ Everything is optional. [`.env.example`](.env.example) has the full list with co
 | `SP_LLM_ROUTING` | `cartographer=anthropic,repairer=openai` | Who leads each agent. The others back it up |
 | `SP_LLM_MODE` | `auto` | `off` uses the rule engine only |
 | `GITHUB_TOKEN` | none | Raises GitHub's limit from 60 to 5,000 requests an hour. A check from a link needs three |
-| `SP_CHECKS_PER_HOUR` / `SP_RATE_LIMIT_PER_HOUR` | `40` / `10` | Checks per visitor and hour, and how many of them may use AI |
-| `SP_MAX_CONCURRENT_AUDITS` / `SP_MAX_QUEUED_AUDITS` | `2` / `12` | Checks at a time, and how many may wait |
+| `SP_CHECKS_PER_HOUR` / `SP_AI_CHECKS_PER_HOUR` | `40` / `10` | Checks per visitor and hour, and how many of them may use AI |
+| `SP_MAX_CONCURRENT_CHECKS` / `SP_MAX_QUEUED_CHECKS` | `2` / `12` | Checks at a time, and how many may wait |
 
 ### HTTP API
 
@@ -237,15 +237,17 @@ src/
   lib/samples/          the three example projects and their recorded reports
   server/
     access/             the engine: rebuild, populate, probes, intent, findings, repair, verify
-    agents/             cartographer.ts and repairer.ts
+    agents/             the Cartographer and the Repairer
     llm/                provider routing and structured output
     sandbox/            PGlite worker thread and watchdog
     sql/                PostgreSQL's own parser
+    github.ts           reads the migrations of a public repository
+    queue.ts            who gets a sandbox next
 scripts/access-check.mts   the command line tool
-tests/access-*.test.ts     tests of the access check
+tests/                     access-judging.test.ts is the place to start
 ```
 
-**About the name of this repository.** All code was written during the submission window, starting on 5 December 2026. The entry began as SchemaPilot, a checker for risky database migrations, and became Trespass on 24 December. The repository and the web address keep the old name. Trespass reuses its sandbox, SQL parser and provider routing. The rest of the old engine is still here (`src/server/engine`, `src/server/orchestrator`, five of the agents, `/api/audits`), but no page uses it.
+**About the name of this repository.** All code was written during the submission window, starting on 5 December 2026. The entry began as SchemaPilot, a checker for risky database migrations, and became Trespass on 24 December. The repository and the web address keep the old name. Trespass kept its sandbox, SQL parser and provider routing. The rest was removed and is in the git history.
 
 ## Credits
 
