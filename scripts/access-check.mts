@@ -70,7 +70,7 @@ async function main(): Promise<number> {
 
   const proven = report.findings.filter((f) => f.sure);
   const questions = report.findings.filter((f) => !f.sure && !f.fixed);
-  console.log(`\n${report.status.replace(/_/g, " ").toUpperCase()} · ${report.stats.tables} tables · ${report.stats.attempts} attempts · ${(report.stats.durationMs / 1000).toFixed(1)} s`);
+  console.log(`\n${report.status.replace(/_/g, " ").toUpperCase()} · ${report.stats.tables} table${report.stats.tables === 1 ? "" : "s"} · ${report.stats.attempts} attempts · ${(report.stats.durationMs / 1000).toFixed(1)} s`);
   for (const f of proven) console.log(`\n[${f.severity}]${f.fixed ? " fixed" : ""} ${f.title}\n  ${f.cause}`);
   if (questions.length) console.log(`\nQuestions only you can answer:`);
   for (const f of questions) console.log(`  - ${f.title} ${f.question === "signup" ? "Can anybody create an account? (--signup)" : `Is that intended? (--close or --keep ${f.id})`}`);
