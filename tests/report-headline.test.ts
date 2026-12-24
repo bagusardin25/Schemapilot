@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuditReport, QueryEquivalence } from "../src/lib/types";
-import { bufferHeadline, readHeadline, readPhrase, writeHeadline } from "../src/components/report/headline";
-import { sqlBundle } from "../src/components/report/patch-sql";
+import { bufferHeadline, readHeadline, readPhrase, writeHeadline } from "../src/lib/audit-headline";
+import { sqlBundle } from "../src/lib/patch-sql";
 
 const proof = (queryId: string, type: "READ" | "WRITE"): QueryEquivalence =>
   ({ queryId, label: queryId, type, beforeRows: 1, afterRows: 1, beforeHash: "a", afterHash: "a", matched: true, beforeMs: 1, afterMs: 1, beforeBuffers: 1, afterBuffers: 1, method: "" }) as QueryEquivalence;

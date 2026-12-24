@@ -129,7 +129,7 @@ async function main(): Promise<number> {
       import("../src/server/github"),
       import("../src/server/orchestrator/run"),
       import("../src/server/orchestrator/pipeline"),
-      import("../src/components/report/patch-sql"),
+      import("../src/lib/patch-sql"),
       import("../src/server/sql/parser"),
       import("../src/server/sql/workload"),
     ]);
