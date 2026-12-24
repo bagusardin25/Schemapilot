@@ -105,12 +105,19 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authen
 
 -- Runs every probe in its own subtransaction as the given role and undoes it, all in one call.
 CREATE SCHEMA sp_probe;
-CREATE FUNCTION sp_probe.run(probes jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
+-- A rule that calls itself through a function has to fail with an error, as it does on a real
+-- server. WebAssembly runs out of stack long before PostgreSQL's own default limit.
+CREATE FUNCTION sp_probe.run(probes jsonb) RETURNS jsonb LANGUAGE plpgsql SET max_stack_depth = '100kB' AS $$
 DECLARE
-  p jsonb; out jsonb := '[]'; n bigint; had bigint; err text; st text; sample jsonb;
+  p jsonb; out jsonb := '[]'; n bigint; had bigint; err text; st text; sample jsonb; endless text[] := '{}';
 BEGIN
   FOR p IN SELECT * FROM jsonb_array_elements(probes) LOOP
     n := NULL; err := NULL; st := NULL; sample := NULL;
+    -- Finding a row runs the read rules again, so there is no need to run into the same wall twice.
+    IF p ->> 'finds' = ANY (endless) THEN
+      out := out || jsonb_build_object('rows', 0, 'error', 'stack depth limit exceeded', 'state', '54001', 'sample', NULL);
+      CONTINUE;
+    END IF;
     BEGIN
       IF p ->> 'check' IS NOT NULL THEN EXECUTE p ->> 'check' INTO had; END IF;
       PERFORM set_config('request.jwt.claims', p ->> 'claims', true),
@@ -132,6 +139,7 @@ BEGIN
       RAISE EXCEPTION USING ERRCODE = 'SPUND', MESSAGE = 'undo';
     EXCEPTION WHEN OTHERS THEN
       IF SQLSTATE <> 'SPUND' THEN err := SQLERRM; st := SQLSTATE; n := 0; sample := NULL; END IF;
+      IF st = '54001' AND (p ->> 'read')::boolean THEN endless := endless || (p ->> 'finds'); END IF;
     END;
     out := out || jsonb_build_object('rows', n, 'error', err, 'state', st, 'sample', sample);
   END LOOP;
