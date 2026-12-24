@@ -6,7 +6,7 @@ import { ArrowRight, Check, Pause, Play, RotateCcw, X } from "lucide-react";
 import { PRESET_SCENARIOS } from "@/lib/presets";
 import type { AuditStage, TraceLogEntry } from "@/lib/types";
 import { cn, formatNum } from "@/lib/utils";
-import { highlightLine } from "@/components/ui/SqlCodeBlock";
+import { highlightLine } from "@/components/ui/highlight";
 
 /**
  * The hero's product preview: a replay of the recorded flash-sale audit (src/lib/showcase).
