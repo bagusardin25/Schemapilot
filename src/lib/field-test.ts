@@ -2,7 +2,7 @@
  * The engine's field test: 80 public Supabase projects from GitHub that it had not seen before,
  * each rebuilt from its own migrations, rule engine only, on 24 December 2026. Every reported way
  * in was then read against the project's own SQL. Seven did not hold up: they are left out here,
- * and the judging rules that caused five of them were corrected afterwards. The projects are not
+ * and the judging rules that caused four of them were corrected afterwards. The projects are not
  * named, because the open doors may still be open.
  */
 export const FIELD_TEST = {
