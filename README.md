@@ -2,8 +2,8 @@
 
 **Break into your own Supabase app before a stranger does.**
 
-[![Live app](https://img.shields.io/badge/Live_app-schemapilot--seven.vercel.app-4fae7c?style=flat-square)](https://schemapilot-seven.vercel.app)
-[![CI](https://github.com/bagusardin25/Schemapilot/actions/workflows/ci.yml/badge.svg)](https://github.com/bagusardin25/Schemapilot/actions/workflows/ci.yml)
+[![Live app](https://img.shields.io/badge/Live_app-trespass--app.vercel.app-4fae7c?style=flat-square)](https://trespass-app.vercel.app)
+[![CI](https://github.com/bagusardin25/trespass/actions/workflows/ci.yml/badge.svg)](https://github.com/bagusardin25/trespass/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-8fb2dc?style=flat-square)](LICENSE)
 
 A Supabase app talks to its database straight from the browser, with a key that every visitor can see. The only thing between a stranger and your customers' data is a set of access rules, and today those rules are often written by an AI tool that nobody double-checks.
@@ -26,12 +26,12 @@ You get a migration to run, a rollback that has been tested, and a table of who 
 
 ## Try it in a minute
 
-**In the browser:** open the [live app](https://schemapilot-seven.vercel.app), pick an example or paste the link of a public Supabase project on GitHub.
+**In the browser:** open the [live app](https://trespass-app.vercel.app), pick an example or paste the link of a public Supabase project on GitHub.
 
 **In the terminal**, without any API key:
 
 ```bash
-git clone https://github.com/bagusardin25/Schemapilot.git trespass
+git clone https://github.com/bagusardin25/trespass.git
 cd trespass
 npm ci
 ```
@@ -247,7 +247,7 @@ scripts/access-check.mts   the command line tool
 tests/                     access-judging.test.ts is the place to start
 ```
 
-**About the name of this repository.** All code was written during the submission window, starting on 5 December 2026. The entry began as SchemaPilot, a checker for risky database migrations, and became Trespass on 24 December. The repository and the web address keep the old name. Trespass kept its sandbox, SQL parser and provider routing. The rest was removed and is in the git history.
+**How it began.** All code was written during the submission window, starting on 5 December 2026. The entry began as SchemaPilot, a checker for risky database migrations, and became Trespass on 24 December. Links with the old name still lead here. Trespass kept its sandbox, SQL parser and provider routing. The rest was removed and is in the git history.
 
 ## Credits
 
