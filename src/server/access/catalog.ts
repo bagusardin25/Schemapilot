@@ -1,7 +1,7 @@
 import { introspect, type ColumnInfo } from "./introspect";
 import type { Sandbox } from "../sandbox/client";
 import { quoteIdent } from "../sql/quote";
-import type { AccessCatalog, OwnerPath, PolicyInfo, Relation } from "./types";
+import type { AccessCatalog, FunctionInfo, OwnerPath, PolicyInfo, Relation } from "./types";
 
 /** Column names that hold the person a row belongs to, most telling first. */
 const OWNER_NAMES = [
@@ -238,6 +238,43 @@ export async function readCatalog(sb: Sandbox): Promise<AccessCatalog> {
   // A list of e-mail addresses that a rule looks the caller up in: the team keeps it, nobody signs up to it.
   const guestList = (r: Relation) =>
     !r.owner && r.columns.some((c) => /e_?mail/i.test(c.name)) && !/invit/i.test(r.name) && logic.some((body) => new RegExp(`\\bfrom\\s+(?:public\\.)?"?${r.name.replace(/[$]/g, "\\$&")}"?(?!\\w)`, "i").test(body) && /auth\.email\(\)|auth\.jwt\(\)[^,;]{0,20}'email'/i.test(body));
+  const functions = await readFunctions(sb, (body) => consults(body, 3));
   const powerTables = relations.filter((r) => r.kind === "table" && !memberTables.includes(r.name) && (POWER_TABLE.test(r.name) || guestList(r))).map((r) => r.name);
-  return { relations, memberTables, powerTables, logic };
+  return { relations, functions, memberTables, powerTables, logic };
+}
+
+/** The functions of the public schema that can be called at all: no triggers, nothing an extension brought. */
+async function readFunctions(sb: Sandbox, consults: (body: string) => string): Promise<FunctionInfo[]> {
+  const { rows } = await sb.query<{ oid: number; name: string; args: string; returns: string; definer: boolean; volatile: boolean; body: string; defaults: number; names: string[]; anon: boolean; authenticated: boolean; service: boolean; acl: string[]; types: { type: string; base: string; category: string; labels: string[] | null }[] }>(
+    `SELECT p.oid::int AS oid, p.proname::text AS name, pg_get_function_identity_arguments(p.oid) AS args, format_type(p.prorettype, NULL) AS returns,
+            p.prosecdef AS definer, p.provolatile = 'v' AS volatile, coalesce(nullif(p.prosrc, ''), pg_get_functiondef(p.oid), '') AS body, p.pronargdefaults::int AS defaults,
+            ARRAY(SELECT coalesce(p.proargnames[i], '') FROM generate_series(1, coalesce(array_length(p.proargmodes, 1), p.pronargs)) i WHERE coalesce(p.proargmodes[i], 'i') IN ('i', 'b', 'v') ORDER BY i) AS names,
+            has_function_privilege('anon', p.oid, 'EXECUTE') AS anon, has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated, has_function_privilege('service_role', p.oid, 'EXECUTE') AS service,
+            ARRAY(SELECT coalesce(r.rolname, 'public')::text FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x LEFT JOIN pg_roles r ON r.oid = x.grantee WHERE x.grantee <> p.proowner ORDER BY 1) AS acl,
+            (SELECT coalesce(jsonb_agg(jsonb_build_object('type', format_type(t.oid, NULL), 'base', t.typname, 'category', t.typcategory, 'labels', CASE WHEN t.typtype = 'e' THEN (SELECT jsonb_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = t.oid) END) ORDER BY a.n), '[]')
+               FROM unnest(p.proargtypes::oid[]) WITH ORDINALITY a(oid, n) JOIN pg_type t ON t.oid = a.oid) AS types
+       FROM pg_proc p
+      WHERE p.pronamespace = 'public'::regnamespace AND p.prokind = 'f' AND p.prorettype NOT IN ('trigger'::regtype, 'event_trigger'::regtype)
+        AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+      ORDER BY p.proname, args`
+  );
+  const label = (f: (typeof rows)[number]) => {
+    const same = rows.filter((x) => x.name === f.name);
+    if (same.length < 2) return `${f.name}()`;
+    const types = f.types.map((t) => t.type).join(", ");
+    return types.length > 60 && same.filter((x) => x.types.length === f.types.length).length === 1 ? `${f.name}(${f.types.length} parameters)` : `${f.name}(${types})`;
+  };
+  return rows.map((f) => ({
+    name: f.name,
+    label: label(f),
+    signature: `public.${quoteIdent(f.name)}(${f.types.map((t) => t.type).join(", ")})`,
+    params: f.types.map((t, i) => ({ name: f.names[i] ?? "", type: t.type, base: t.base, category: t.category, hasDefault: i >= f.types.length - f.defaults, enumLabels: t.labels ?? undefined })),
+    returns: f.returns,
+    definer: f.definer,
+    volatile: f.volatile,
+    body: f.body,
+    consults: consults(f.body),
+    callers: { anon: f.anon, authenticated: f.authenticated, service_role: f.service },
+    acl: f.acl,
+  }));
 }

@@ -71,8 +71,38 @@ export interface Relation {
   beforeTriggers: Op[];
 }
 
+export interface FunctionParam {
+  name: string;
+  type: string;
+  base: string;
+  category: string;
+  hasDefault: boolean;
+  enumLabels?: string[];
+}
+
+/** A function in the public schema, which the API offers as `rpc('name')`. */
+export interface FunctionInfo {
+  name: string;
+  /** How reports and fixes refer to it: `add_credits()`, with the types when the name is used twice. */
+  label: string;
+  /** Quoted, schema-qualified and with its parameter types, as ALTER FUNCTION wants it. */
+  signature: string;
+  params: FunctionParam[];
+  returns: string;
+  /** Runs with its creator's rights, past every access rule. */
+  definer: boolean;
+  volatile: boolean;
+  body: string;
+  /** Bodies of the project's own functions it calls. */
+  consults: string;
+  callers: Record<"anon" | "authenticated" | "service_role", boolean>;
+  /** Explicit and default privileges, needed to put them back. */
+  acl: string[];
+}
+
 export interface AccessCatalog {
   relations: Relation[];
+  functions: FunctionInfo[];
   /** Tables that say who belongs to which team, organisation or room. */
   memberTables: string[];
   /** Tables whose rows make somebody an administrator or a member of staff. */
@@ -157,11 +187,15 @@ export interface BrokenRule {
 
 export type Severity = "critical" | "high" | "medium";
 
+/** What a stranger achieved by calling a function: read, gain something, change what is not theirs, or act in another name. */
+export type FunctionFindingKind = "function_leak" | "function_promotion" | "function_tamper" | "function_forge";
+
 export interface Finding {
   id: string;
+  /** The table or view it is about, or the label of a function. */
   table: string;
   severity: Severity;
-  kind: "leak" | "tamper" | "forge" | "join" | "column_leak" | "self_promotion" | "view_bypass";
+  kind: "leak" | "tamper" | "forge" | "join" | "column_leak" | "self_promotion" | "view_bypass" | FunctionFindingKind;
   /** One plain sentence a non-engineer understands. */
   title: string;
   /** Why the database allows it. */

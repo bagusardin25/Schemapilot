@@ -192,6 +192,12 @@ export async function rebuildProject(sb: Sandbox, files: ProjectFile[]): Promise
   };
 }
 
+/** Functions of which a later version, or a change to who may call them, did not run here. */
+export function uncertainFunctions(result: RebuildResult, functions: { name: string; label: string }[]): string[] {
+  const issues = result.issues.filter((i) => /^(?:CreateFunction|AlterFunction|Grant|Drop|Rename|Do)Stmt$|^Unparsed$/.test(i.kind));
+  return functions.filter((f) => issues.some((i) => i.mentions.includes(f.name.toLowerCase()) || (/^(?:Do|Grant)Stmt$|^Unparsed$/.test(i.kind) && i.mentions.includes("revoke") && i.mentions.includes("functions")))).map((f) => f.label);
+}
+
 /** Tables whose own access statements did not all run here, so the hosted project may differ. */
 export function uncertainTables(result: RebuildResult, tables: string[]): Set<string> {
   const out = new Set<string>();

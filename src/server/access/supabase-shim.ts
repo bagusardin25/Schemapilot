@@ -109,10 +109,10 @@ CREATE SCHEMA sp_probe;
 -- server. WebAssembly runs out of stack long before PostgreSQL's own default limit.
 CREATE FUNCTION sp_probe.run(probes jsonb) RETURNS jsonb LANGUAGE plpgsql SET max_stack_depth = '100kB' AS $$
 DECLARE
-  p jsonb; out jsonb := '[]'; n bigint; had bigint; err text; st text; sample jsonb; endless text[] := '{}';
+  p jsonb; out jsonb := '[]'; n bigint; had bigint; err text; st text; sample jsonb; endless text[] := '{}'; was jsonb; now_ jsonb;
 BEGIN
   FOR p IN SELECT * FROM jsonb_array_elements(probes) LOOP
-    n := NULL; err := NULL; st := NULL; sample := NULL;
+    n := NULL; err := NULL; st := NULL; sample := NULL; was := NULL; now_ := NULL;
     -- Finding a row runs the read rules again, so there is no need to run into the same wall twice.
     IF p ->> 'finds' = ANY (endless) THEN
       out := out || jsonb_build_object('rows', 0, 'error', 'stack depth limit exceeded', 'state', '54001', 'sample', NULL);
@@ -120,6 +120,7 @@ BEGIN
     END IF;
     BEGIN
       IF p ->> 'check' IS NOT NULL THEN EXECUTE p ->> 'check' INTO had; END IF;
+      IF p ->> 'watch' IS NOT NULL THEN EXECUTE p ->> 'watch' INTO was; END IF;
       PERFORM set_config('request.jwt.claims', p ->> 'claims', true),
               set_config('request.jwt.claim.sub', coalesce((p ->> 'claims')::jsonb ->> 'sub', ''), true),
               set_config('request.jwt.claim.role', coalesce((p ->> 'claims')::jsonb ->> 'role', ''), true);
@@ -136,12 +137,17 @@ BEGIN
         EXECUTE p ->> 'check' INTO n;
         n := greatest(n - had, 0);
       END IF;
+      IF p ->> 'watch' IS NOT NULL THEN
+        SET LOCAL ROLE NONE;
+        EXECUTE p ->> 'watch' INTO now_;
+        IF now_ IS NOT DISTINCT FROM was THEN was := NULL; now_ := NULL; END IF;
+      END IF;
       RAISE EXCEPTION USING ERRCODE = 'SPUND', MESSAGE = 'undo';
     EXCEPTION WHEN OTHERS THEN
-      IF SQLSTATE <> 'SPUND' THEN err := SQLERRM; st := SQLSTATE; n := 0; sample := NULL; END IF;
+      IF SQLSTATE <> 'SPUND' THEN err := SQLERRM; st := SQLSTATE; n := 0; sample := NULL; was := NULL; now_ := NULL; END IF;
       IF st = '54001' AND (p ->> 'read')::boolean THEN endless := endless || (p ->> 'finds'); END IF;
     END;
-    out := out || jsonb_build_object('rows', n, 'error', err, 'state', st, 'sample', sample);
+    out := out || jsonb_build_object('rows', n, 'error', err, 'state', st, 'sample', sample, 'was', was, 'now', now_);
   END LOOP;
   RETURN out;
 END $$;

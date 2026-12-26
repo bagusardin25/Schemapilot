@@ -32,9 +32,9 @@ function describe(r: Relation): string {
 const BATCH = 18;
 
 /** Only tables somebody else can reach need judging: a closed door is fine whatever is behind it. */
-export function reachableTables(cat: AccessCatalog, results: ProbeResult[]): Relation[] {
+export function reachableTables(cat: AccessCatalog, results: ProbeResult[], byCalls: ReadonlySet<string> = new Set()): Relation[] {
   const open = new Set(results.filter((x) => (x.actor === "visitor" || x.actor === "stranger") && x.outcome === "allowed").map((x) => x.table));
-  return cat.relations.filter((r) => r.kind === "table" && open.has(r.name));
+  return cat.relations.filter((r) => r.kind === "table" && (open.has(r.name) || byCalls.has(r.name)));
 }
 
 function merge(rule: TableIntent, r: Relation, ai: z.infer<typeof Schema>["tables"][number]): TableIntent {
@@ -59,9 +59,11 @@ export async function runCartographer(
   cat: AccessCatalog,
   results: ProbeResult[],
   byRules: TableIntent[],
-  opts: IntentOptions
+  opts: IntentOptions,
+  /** Tables that a stranger got to through a function. */
+  byCalls?: ReadonlySet<string>
 ): Promise<{ intents: TableIntent[]; runs: AgentRun<TableIntent[]>[] }> {
-  const reachable = reachableTables(cat, results);
+  const reachable = reachableTables(cat, results, byCalls);
   if (!ctx.enabled || !reachable.length) return { intents: byRules, runs: [] };
   const ruleOf = new Map(byRules.map((i) => [i.table, i]));
   const batches: Relation[][] = [];
