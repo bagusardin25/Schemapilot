@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { AccessCell } from "@/components/check/AccessCell";
+import { FunctionRow } from "@/components/check/FunctionList";
 import { OP_LABEL, cellOf, sortTables, type CheckReport } from "@/lib/checks";
 import { SAMPLES } from "@/lib/samples";
 import { recordedReport } from "@/lib/samples/recorded";
@@ -9,7 +10,7 @@ import type { Op } from "@/server/access/types";
 
 export const metadata: Metadata = {
   title: "Examples",
-  description: "Three small apps that leak, each with the mistake behind it, the break-in and the fix. One click runs the check live.",
+  description: "Four small apps that leak, each with the mistake behind it, the break-in and the fix. One click runs the check live.",
 };
 
 const OPS: Op[] = ["read", "change", "delete", "add"];
@@ -17,6 +18,17 @@ const OPS: Op[] = ["read", "change", "delete", "add"];
 /** Only the tables with an open door, before and after. */
 function OpenDoors({ report }: { report: CheckReport }) {
   const tables = sortTables(report).filter((t) => report.findings.some((f) => f.sure && f.table === t.table));
+  const functions = (report.functions ?? []).filter((f) => f.verdict === "bad");
+  // Every table is locked: the doors are the functions.
+  if (!tables.length) {
+    return (
+      <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
+        {functions.map((f) => (
+          <FunctionRow key={f.fn} fn={f} report={report} link={false} />
+        ))}
+      </ul>
+    );
+  }
   return (
     <div className="overflow-x-auto rounded-xl border border-line bg-surface">
       <table className="w-full min-w-[33rem] table-fixed border-collapse text-left">
@@ -60,7 +72,7 @@ export default function ExamplesPage() {
   return (
     <div className="mx-auto max-w-6xl px-4 pb-8 pt-14 sm:px-6 sm:pt-20 lg:px-8">
       <header className="max-w-2xl">
-        <h1 className="metallic-heading text-[38px] sm:text-[54px]">Three apps that leak</h1>
+        <h1 className="metallic-heading text-[38px] sm:text-[54px]">Four apps that leak</h1>
         <p className="mt-5 text-base leading-relaxed text-fg-muted">
           We wrote them for this page, with mistakes that keep turning up in public projects. Running one rebuilds it and breaks in again, live.
         </p>

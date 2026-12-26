@@ -11,7 +11,7 @@ import type { AccessCatalog, Actor, Op, Outcome, Probe, ProbeResult, Relation } 
  * rules: what the database did is the answer.
  */
 
-const ROLE: Record<Actor, "anon" | "authenticated" | "service_role"> = {
+export const ROLE: Record<Actor, "anon" | "authenticated" | "service_role"> = {
   visitor: "anon",
   stranger: "authenticated",
   teammate: "authenticated",
@@ -19,7 +19,7 @@ const ROLE: Record<Actor, "anon" | "authenticated" | "service_role"> = {
   server: "service_role",
 };
 
-function claims(actor: Actor): Record<string, unknown> {
+export function claims(actor: Actor): Record<string, unknown> {
   if (actor === "visitor") return { role: "anon" };
   if (actor === "server") return { role: "service_role" };
   const p = PEOPLE[actor];
@@ -220,13 +220,15 @@ interface Knock {
   check?: string;
   /** Whose view of which table it needs. */
   finds?: string;
+  /** Run as the superuser before and after: what is different comes back as `was` and `now`. */
+  watch?: string;
 }
 
-async function knock(sb: Sandbox, list: Knock[]) {
-  const out: { rows: number; error: string | null; state: string | null; sample: Record<string, unknown>[] | null }[] = [];
+export async function knock(sb: Sandbox, list: Knock[], timeoutMs = 60_000) {
+  const out: { rows: number; error: string | null; state: string | null; sample: Record<string, unknown>[] | null; was?: unknown; now?: unknown }[] = [];
   const BATCH = 400;
   for (let i = 0; i < list.length; i += BATCH) {
-    const res = await sb.query<{ r: typeof out }>("SELECT sp_probe.run($1::jsonb) AS r", [JSON.stringify(list.slice(i, i + BATCH))], { timeoutMs: 60_000 });
+    const res = await sb.query<{ r: typeof out }>("SELECT sp_probe.run($1::jsonb) AS r", [JSON.stringify(list.slice(i, i + BATCH))], { timeoutMs });
     out.push(...res.rows[0].r);
   }
   return out;

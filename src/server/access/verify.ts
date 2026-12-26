@@ -1,10 +1,11 @@
 import { quoteIdent } from "../sql/quote";
 import { readCatalog } from "./catalog";
 import { findLeaks } from "./findings";
+import { buildCalls, findFunctionLeaks, runCalls, worked, type CallResult } from "./functions";
 import { expected } from "./intent";
 import { buildProbes, runProbes } from "./probes";
 import { attempt, refuseStatement, trial, type AccessState } from "./repair";
-import type { AccessCatalog, Finding, GateResult, PolicyInfo, ProbeResult, Relation, TableFix } from "./types";
+import type { AccessCatalog, Finding, FunctionInfo, GateResult, PolicyInfo, ProbeResult, Relation, TableFix } from "./types";
 
 /**
  * The three gates. None of them asks a model: the fix is applied to the rebuilt project and
@@ -21,7 +22,7 @@ export interface Verification {
   gates: GateResult[];
   /** Per gate, so a retry can be told what went wrong with its table. */
   failures: Failure[];
-  after: { results: ProbeResult[]; findings: Finding[] } | null;
+  after: { results: ProbeResult[]; calls: CallResult[]; findings: Finding[] } | null;
   rollback: string[];
 }
 
@@ -35,6 +36,8 @@ function createPolicy(r: Relation, p: PolicyInfo): string {
   const roles = p.roles.map((x) => (x === "public" ? "PUBLIC" : quoteIdent(x))).join(", ");
   return `CREATE POLICY ${quoteIdent(p.name)} ON ${r.qualified} AS ${p.permissive ? "PERMISSIVE" : "RESTRICTIVE"} FOR ${p.command} TO ${roles}${p.using ? ` USING (${p.using})` : ""}${p.check ? ` WITH CHECK (${p.check})` : ""}`;
 }
+
+const sameCallers = (a: FunctionInfo, b: FunctionInfo) => a.acl.join() === b.acl.join();
 
 /** SQL that puts every rule and grant back exactly as it was. */
 export function rollbackStatements(before: AccessCatalog, after: AccessCatalog, fixes: TableFix[]): string[] {
@@ -66,22 +69,31 @@ export function rollbackStatements(before: AccessCatalog, after: AccessCatalog, 
       }
     }
   }
+  for (const b of before.functions) {
+    const a = after.functions.find((x) => x.signature === b.signature);
+    if (!a) continue;
+    if (a.definer !== b.definer) out.push(`ALTER FUNCTION ${b.signature} SECURITY ${b.definer ? "DEFINER" : "INVOKER"}`);
+    if (sameCallers(a, b)) continue;
+    out.push(`REVOKE ALL ON FUNCTION ${b.signature} FROM PUBLIC, anon, authenticated, service_role`);
+    if (b.acl.length) out.push(`GRANT EXECUTE ON FUNCTION ${b.signature} TO ${b.acl.map((x) => (x === "public" ? "PUBLIC" : quoteIdent(x))).join(", ")}`);
+  }
   const functions = fixes.flatMap((f) => f.statements.map((s) => /^\s*CREATE (?:OR REPLACE )?FUNCTION ([^(]+)\(\s*\)/i.exec(s)?.[1]).filter((x): x is string => Boolean(x)));
   for (const fn of new Set(functions)) out.push(`DROP FUNCTION IF EXISTS ${fn}()`);
   return out;
 }
 
-/** Rules, grants and switches of every table: equal strings mean equal access. */
+/** Rules, grants and switches of every table and function: equal strings mean equal access. */
 const fingerprint = (cat: AccessCatalog) =>
-  JSON.stringify(
+  JSON.stringify([
+    cat.functions.map((f) => [f.signature, f.definer, f.acl]),
     cat.relations.map((r) => [
       r.name,
       r.rls,
       r.securityInvoker ?? null,
       r.policies.map((p) => [p.name, p.command, p.permissive, p.using, p.check, [...p.roles].sort()]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
       r.acl.map((a) => `${a.role}|${a.privilege}|${a.column ?? ""}`).sort(),
-    ])
-  );
+    ]),
+  ]);
 
 /** One list to run: helpers shared by several tables appear once. */
 export function mergeStatements(fixes: TableFix[]): { table: string; sql: string }[] {
@@ -99,7 +111,7 @@ export function mergeStatements(fixes: TableFix[]): { table: string; sql: string
 }
 
 export async function verifyFixes(state: AccessState, fixes: TableFix[]): Promise<Verification> {
-  const { sb, cat, pop, intents, results, judging, legit } = state;
+  const { sb, cat, pop, intents, results, judging, legit, calls, legitCalls } = state;
   const targets = state.findings.filter((f) => f.sure && fixes.some((x) => x.table === f.table));
   const tables = new Set(fixes.map((f) => f.table));
   const statements = mergeStatements(fixes);
@@ -142,7 +154,11 @@ export async function verifyFixes(state: AccessState, fixes: TableFix[]): Promis
     }
     const fixedCat = await readCatalog(sb);
     const after = await runProbes(sb, fixedCat, buildProbes(fixedCat, pop));
-    const left = findLeaks(fixedCat, pop, intents, after, judging).findings;
+    // The same calls as before, and those that a function added by the fix makes possible.
+    const again = buildCalls(cat, pop, calls);
+    const known = new Set(again.map((c) => c.id));
+    const callsAfter = await runCalls(sb, fixedCat, pop, [...again, ...buildCalls(fixedCat, pop).filter((c) => !known.has(c.id) && !cat.functions.some((f) => f.label === c.fn))]);
+    const left = [...findLeaks(fixedCat, pop, intents, after, judging).findings, ...findFunctionLeaks(fixedCat, pop, intents, callsAfter, judging).findings];
 
     // Gate 1: the same break-ins fail now.
     const closed: Failure[] = targets
@@ -162,8 +178,20 @@ export async function verifyFixes(state: AccessState, fixes: TableFix[]): Promis
       works.push({ table: blame, text: `${ACTOR[x.actor][0].toUpperCase()}${ACTOR[x.actor].slice(1)} can no longer ${VERB[x.op]} ${x.table}${x.state === "published" ? " after it is published" : ""}${y?.error ? ` (${y.error})` : ""}.` });
     }
 
+    const answered = new Map(callsAfter.map((c) => [c.id, c]));
+    for (const c of calls) {
+      if (!legitCalls.has(c.id)) continue;
+      kept++;
+      const y = answered.get(c.id);
+      if (!worked(y)) works.push({ table: tables.has(c.fn) ? c.fn : null, text: `${ACTOR[c.actor][0].toUpperCase()}${ACTOR[c.actor].slice(1)} can no longer use ${c.fn}${y?.error ? ` (${y.error})` : ""}.` });
+    }
+
     // Gate 3: only access statements, nothing newly opened, and a way back.
     const safe: Failure[] = [];
+    for (const f of left) {
+      if (!f.sure || !f.kind.startsWith("function_") || state.findings.some((x) => x.id === f.id)) continue;
+      safe.push({ table: tables.has(f.table) ? f.table : null, text: `The fix opens a new door: ${f.title}` });
+    }
     const was = new Map(results.map((x) => [x.id, x]));
     for (const y of after) {
       if (y.outcome !== "allowed" || (y.actor !== "visitor" && y.actor !== "stranger")) continue;
@@ -191,7 +219,7 @@ export async function verifyFixes(state: AccessState, fixes: TableFix[]): Promis
         gate("safe_to_ship", statements.length, `${statements.length} statements, access rules only, nothing newly opened, and the rollback restores the original rules.`, safe),
       ],
       failures,
-      after: { results: after, findings: left },
+      after: { results: after, calls: callsAfter, findings: left },
       rollback,
     };
   });

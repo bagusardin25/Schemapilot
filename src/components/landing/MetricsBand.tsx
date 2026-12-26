@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { FIELD_TEST as T } from "@/lib/field-test";
+import { FIELD_TEST as T, FUNCTION_TEST as F } from "@/lib/field-test";
 import { AnimatedNumber, CrosshairRow, ScrollReveal } from "./ScrollPrimitives";
 
 const METRICS: { value: ReactNode; label: string }[] = [
@@ -53,7 +53,7 @@ export function MetricsBand() {
           ))}
         </dl>
         <p className="border-t border-line py-4 text-[13px] leading-relaxed text-fg-subtle">
-          Our own test on {T.date}: {T.projects} public GitHub projects the engine had not seen before, each rebuilt from its migration files. It reported {T.reported} ways in. We read every one against the project&apos;s SQL and count the {T.waysIn} that held up. We did not touch any live database, and we do not name the projects.
+          Our own test on {T.date}: {T.projects} public GitHub projects the engine had not seen before, each rebuilt from its migration files. It reported {T.reported} ways in. We read every one against the project&apos;s SQL and count the {T.waysIn} that held up. A second test on {F.date} called the functions that skip the rules in {F.projects} other projects: {F.waysIn} ways in, all of them real, and all closed by a proven fix. We did not touch any live database, and we do not name the projects.
         </p>
       </div>
     </section>

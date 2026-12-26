@@ -4,13 +4,14 @@ import { runRepairer } from "../agents/repairer";
 import type { LlmContext } from "../llm/providers";
 import { readCatalog } from "./catalog";
 import { findLeaks } from "./findings";
+import { buildCalls, callable, EndlessFunctionError, findFunctionLeaks, legitimateCalls, mayHang, reachedByCalls, runCalls, type CallResult } from "./functions";
 import { applyAnswers, expected, readIntents, type IntentOptions } from "./intent";
 import { populate } from "./populate";
 import { buildProbes, runProbes } from "./probes";
-import { rebuildProject, uncertainTables, type RebuildResult } from "./rebuild";
-import { appChanges, legitimateProbes, repairWithRules, type AccessState } from "./repair";
+import { rebuildProject, uncertainFunctions, uncertainTables, type RebuildResult } from "./rebuild";
+import { appChanges, legitimateProbes, repairFunction, repairWithRules, type AccessState } from "./repair";
 import { createSupabaseSandbox } from "./supabase-shim";
-import { OPS, type Answers, type BreakIn, type BrokenRule, type Finding, type GateResult, type IntentClass, type Judging, type Op, type ProbeResult, type ProjectFile, type TableFix, type TableIntent } from "./types";
+import { OPS, type AccessCatalog, type Answers, type BreakIn, type BrokenRule, type Finding, type GateResult, type IntentClass, type Judging, type Op, type ProbeResult, type ProjectFile, type TableFix, type TableIntent } from "./types";
 import { mergeStatements, verifyFixes, type Verification } from "./verify";
 
 /** rebuild → populate → break in → judge → repair → prove, with the proof deciding every retry. */
@@ -28,6 +29,8 @@ export interface CheckOptions extends IntentOptions {
   onEvent?: (e: CheckEvent) => void;
   signal?: AbortSignal;
   maxIterations?: number;
+  /** Leaves functions out. Set when one of them never came back. */
+  withoutFunctions?: boolean;
 }
 
 /** One cell per operation: may this caller do it, and was that intended? */
@@ -47,12 +50,24 @@ export interface TableReport {
   owner: AccessRow;
 }
 
+/** A function that skips the rules and that the API offers to people. */
+export interface FunctionReport {
+  fn: string;
+  /** Who may call it before the fix. */
+  callers: "anyone" | "user";
+  verdict: "bad" | "ask" | "fine" | "untried";
+  /** Why it could not be tried. */
+  note?: string;
+}
+
 /** `fixed`: the fix closes it. True for a question too, when repairing its table settled it on the way. */
 export type FindingReport = Omit<Finding, "evidence"> & { fixed: boolean; breakIn: BreakIn | null };
 
 export interface AccessReport {
   status: "clean" | "fixed" | "partly_fixed" | "questions" | "not_fixed";
   tables: TableReport[];
+  /** Missing in reports from before functions were checked. */
+  functions?: FunctionReport[];
   findings: FindingReport[];
   /** Doors the developer left open on purpose. Missing in reports from before that was asked. */
   accepted?: { id: string; title: string }[];
@@ -94,6 +109,27 @@ function breakInOf(f: Finding, evidence: Finding["evidence"], before: ProbeResul
   };
 }
 
+/** The same for a function: what came back, or what was different afterwards. */
+function callInOf(f: Finding, evidence: Finding["evidence"], before: CallResult[], after: CallResult[] | null): BreakIn | null {
+  const best = before.filter((c) => f.probes.includes(c.id)).sort((a, b) => Number(b.actor === "visitor") - Number(a.actor === "visitor"))[0];
+  if (!best) return null;
+  const now = after?.find((c) => c.id === best.id);
+  const touched = (c: CallResult) => (f.kind === "function_leak" ? c.values.flat().length : c.effects.filter((e) => e.whose && (f.kind === "function_forge") === (e.what === "added")).length);
+  const row = evidence && Object.fromEntries(Object.entries(evidence).filter(([, v]) => v !== null).sort(([a], [b]) => Number(f.columns.includes(b)) - Number(f.columns.includes(a))).slice(0, ROW_COLUMNS));
+  const first = best.effects.find((e) => e.whose && (f.kind === "function_forge") === (e.what === "added"));
+  const op: Op = f.kind === "function_leak" ? "read" : first?.what === "deleted" ? "delete" : first?.what === "added" ? "add" : f.ops[0];
+  return { actor: best.actor as BreakIn["actor"], op, sql: best.shown, before: { rows: Math.max(1, touched(best)), row: row ?? null }, after: now ? { rows: 0, refused: now.error ?? null } : null };
+}
+
+function functionReports(cat: AccessCatalog, calls: CallResult[], findings: Finding[], skipped: boolean): FunctionReport[] {
+  return cat.functions.filter(callable).map((fn) => {
+    const mine = calls.filter((c) => c.fn === fn.label && (c.actor === "visitor" || c.actor === "stranger"));
+    const found = findings.filter((f) => f.table === fn.label);
+    const note = skipped ? "A function of this project never finished, so none was called." : mayHang(fn) ? "It has a loop or a pause that the sandbox could not stop." : mine.every((c) => c.outcome === "failed") ? `It could not run here: ${mine[0]?.error ?? "no reason given"}` : undefined;
+    return { fn: fn.label, callers: fn.callers.anon ? "anyone" : "user", verdict: found.some((f) => f.sure) ? "bad" : found.length ? "ask" : note ? "untried" : "fine", note };
+  });
+}
+
 const script = (statements: string[]) => statements.map((s) => `${s};`).join("\n");
 
 function migrationScript(fixes: TableFix[]): string {
@@ -107,7 +143,18 @@ function migrationScript(fixes: TableFix[]): string {
     .join("\n\n");
 }
 
+/** A function that never ends takes the whole sandbox with it. Then everything else is checked in a new one. */
 export async function runAccessCheck(files: ProjectFile[], llm: LlmContext, opts: CheckOptions = {}): Promise<AccessReport> {
+  try {
+    return await checkOnce(files, llm, opts);
+  } catch (e) {
+    if (!(e instanceof EndlessFunctionError) || opts.withoutFunctions || opts.signal?.aborted) throw e;
+    opts.onEvent?.({ type: "note", agent: "Intruder", message: "One of the functions never finished. Starting again without them." });
+    return checkOnce(files, llm, { ...opts, withoutFunctions: true });
+  }
+}
+
+async function checkOnce(files: ProjectFile[], llm: LlmContext, opts: CheckOptions): Promise<AccessReport> {
   const t0 = performance.now();
   const emit = opts.onEvent ?? (() => undefined);
   const stop = () => {
@@ -143,23 +190,35 @@ export async function runAccessCheck(files: ProjectFile[], llm: LlmContext, opts
     const results = await runProbes(sb, cat, buildProbes(cat, pop));
     const got = results.filter((x) => (x.actor === "visitor" || x.actor === "stranger") && x.outcome === "allowed").length;
     emit({ type: "note", agent: "Intruder", message: `Tried ${results.length} requests as five different people; ${got} got through as a visitor or a stranger.`, ms: Math.round(performance.now() - t1) });
+    const t2 = performance.now();
+    const calls = opts.withoutFunctions ? [] : await runCalls(sb, cat, pop, buildCalls(cat, pop));
+    const called = new Set(calls.map((c) => c.fn)).size;
+    if (called) emit({ type: "note", agent: "Intruder", message: `Called ${called} function${called === 1 ? "" : "s"} that skip${called === 1 ? "s" : ""} the rules, ${calls.length} times as the same people.`, ms: Math.round(performance.now() - t2) });
     stop();
 
     emit({ type: "stage", stage: "judge" });
     const byRules = readIntents(cat, pop, opts);
-    const map = await runCartographer(llm, cat, results, byRules, opts);
+    const map = await runCartographer(llm, cat, results, byRules, opts, reachedByCalls(cat, pop, calls));
     count(map.runs);
     for (const r of map.runs) emit({ type: "note", agent: "Cartographer", model: r.model, ms: r.latencyMs, message: `Decided what ${r.value.length} reachable table${r.value.length === 1 ? " is" : "s are"} for.`, detail: r.value.map((i) => `${i.table}: ${i.class}${i.sure ? "" : " (not sure)"}. ${i.reason}`).join("\n") });
     const intents = applyAnswers(map.intents, cat, opts.answers);
-    const judging: Judging = { uncertain: uncertainTables(rebuild, tables.map((t) => t.name)), openSignup: opts.openSignup, answers: opts.answers };
+    const judging: Judging = { uncertain: new Set([...uncertainTables(rebuild, tables.map((t) => t.name)), ...uncertainFunctions(rebuild, cat.functions)]), openSignup: opts.openSignup, answers: opts.answers };
     const { findings, accepted, broken } = findLeaks(cat, pop, intents, results, judging);
+    const byCall = findFunctionLeaks(cat, pop, intents, calls, judging);
+    const tableAccepted = [...accepted];
+    accepted.push(...byCall.accepted);
+    // Proven ones first, and tables before functions within each half.
+    findings.push(...byCall.findings);
+    findings.sort((a, b) => Number(b.sure) - Number(a.sure));
     const certain = findings.filter((f) => f.sure);
     emit({ type: "note", agent: "Judge", message: certain.length ? `${certain.length} proven problem${certain.length === 1 ? "" : "s"}, ${findings.length - certain.length} question${findings.length - certain.length === 1 ? "" : "s"}.` : findings.length ? `Nothing proven, ${findings.length} question${findings.length === 1 ? "" : "s"}.` : "Nobody got anywhere they should not be." });
     stop();
 
-    const legit = await legitimateProbes(sb, cat, pop, intents, results, findings, accepted);
-    const state: AccessState = { sb, cat, pop, intents, results, findings, judging, legit };
-    const targets = [...new Set(certain.map((f) => f.table))];
+    const legit = await legitimateProbes(sb, cat, pop, intents, results, findings, tableAccepted);
+    const state: AccessState = { sb, cat, pop, intents, results, findings, judging, legit, calls, legitCalls: legitimateCalls(calls, findings, byCall.accepted) };
+    const isFunction = (t: string) => cat.functions.some((f) => f.label === t);
+    // Functions come last: what they have to respect are the repaired rules.
+    const targets = [...new Set(certain.map((f) => f.table))].sort((a, b) => Number(isFunction(a)) - Number(isFunction(b)));
     const iterations: AccessReport["iterations"] = [];
     let fixes: TableFix[] = [];
     let proof: Verification | null = null;
@@ -172,7 +231,7 @@ export async function runAccessCheck(files: ProjectFile[], llm: LlmContext, opts
         emit({ type: "stage", stage: "repair" });
         // The model gets the first tries; the last one always belongs to the rule engine.
         const askModel = llm.enabled && i < max;
-        const written = askModel ? await runRepairer(llm, state, { tables: open, feedback: i > 1 ? feedback : undefined, rotation: i - 1 }) : { fixes: [], runs: [] };
+        const written = askModel ? await runRepairer(llm, state, { tables: open.filter((t) => !isFunction(t)), feedback: i > 1 ? feedback : undefined, rotation: i - 1 }) : { fixes: [], runs: [] };
         count(written.runs);
         for (const r of written.runs) if (r.value.length) emit({ type: "note", agent: "Repairer", model: r.model, ms: r.latencyMs, message: `Wrote new rules for ${r.value.map((f) => f.table).join(", ")}.`, detail: script(r.value.flatMap((f) => f.statements)) });
         const next = fixes.filter((f) => !open.includes(f.table));
@@ -180,7 +239,7 @@ export async function runAccessCheck(files: ProjectFile[], llm: LlmContext, opts
         for (const t of open) {
           let f: TableFix | null | undefined = written.fixes.find((x) => x.table === t);
           if (!f) {
-            f = await repairWithRules(state, t).catch((e: Error) => {
+            f = await (isFunction(t) ? repairFunction(state, t, next.filter((x) => !isFunction(x.table))) : repairWithRules(state, t)).catch((e: Error) => {
               emit({ type: "note", agent: "Repairer", model: "rule-engine", message: `Could not repair ${t}: ${e.message}` });
               return null;
             });
@@ -236,6 +295,7 @@ export async function runAccessCheck(files: ProjectFile[], llm: LlmContext, opts
 
     const fixedTables = new Set(fixes.map((f) => f.table));
     const after = proof?.after?.results ?? results;
+    const callsAfter = proof?.after?.calls ?? calls;
     const remaining = proof?.after?.findings ?? findings;
     const intentOf = new Map(intents.map((i) => [i.table, i]));
     const row = (table: string, actor: "visitor" | "stranger" | "owner"): AccessRow => {
@@ -259,8 +319,9 @@ export async function runAccessCheck(files: ProjectFile[], llm: LlmContext, opts
       }),
       findings: findings.map(({ evidence, ...f }) => {
         const fixed = fixedTables.has(f.table) && !remaining.some((x) => x.id === f.id && (x.sure || !f.sure));
-        return { ...f, fixed, breakIn: breakInOf(f, evidence, results, fixed ? after : null) };
+        return { ...f, fixed, breakIn: isFunction(f.table) ? callInOf(f, evidence, calls, fixed ? callsAfter : null) : breakInOf(f, evidence, results, fixed ? after : null) };
       }),
+      functions: functionReports(cat, calls, findings, Boolean(opts.withoutFunctions)),
       accepted: accepted.map(({ id, title }) => ({ id, title })),
       broken,
       fixes,
@@ -271,7 +332,7 @@ export async function runAccessCheck(files: ProjectFile[], llm: LlmContext, opts
       appChanges: appChanges(fixes, findings),
       rebuild: { ...rebuild, issues: rebuild.issues.map(({ path, error, statement }) => ({ path, error, statement })) },
       unfilled: pop.skipped,
-      stats: { tables: tables.length, attempts: results.length, attemptsAfter: proof?.after?.results.length ?? 0, durationMs: Math.round(performance.now() - t0), tokens: usage.tokens, models: [...usage.models] },
+      stats: { tables: tables.length, attempts: results.length + calls.length, attemptsAfter: (proof?.after?.results.length ?? 0) + (proof?.after?.calls.length ?? 0), durationMs: Math.round(performance.now() - t0), tokens: usage.tokens, models: [...usage.models] },
     };
   } finally {
     opts.signal?.removeEventListener("abort", onAbort);

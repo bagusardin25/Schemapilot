@@ -11,7 +11,7 @@ A Supabase app talks to its database straight from the browser, with a key that 
 Trespass checks them by breaking in:
 
 1. **Rebuild.** It replays your migrations in a throwaway PostgreSQL and moves in two customers who have nothing to do with each other, Alice and Sam.
-2. **Break in.** As a visitor without an account, and as Sam, it really tries to read, change, delete and add Alice's rows in every table.
+2. **Break in.** As a visitor without an account, and as Sam, it really tries to read, change, delete and add Alice's rows in every table. Then it calls every database function that skips the rules.
 3. **Repair.** It writes the access rules that stop what got through.
 4. **Prove.** It breaks in again. The strangers have to be out, and Alice, her teammates and your server have to be able to do everything they could rightly do before.
 
@@ -90,6 +90,18 @@ On 24 December 2026 we ran it on 80 public Supabase projects from GitHub that th
 
 Seven reports were wrong. The causes of four were corrected afterwards and are now covered by [tests](tests/access-judging.test.ts). The projects are not named here, because the doors may still be open. No live database was touched.
 
+Functions came later, so they had a test of their own. On 26 December 2026 we ran the frozen engine once on 160 other projects it had not seen, again without an AI model. 84 of them offer functions that skip the rules, 760 in total, and 659 could be called in the sandbox.
+
+| | |
+| --- | --- |
+| Ways in through a function | 10, in 6 projects |
+| Held up when compared with the function's code | **10** |
+| Of those, open without an account | 9 |
+| Of those, closed by a fix that passed all three gates | 10 |
+| Projects among the 6 in which no table had a proven problem | 3 |
+
+One report described the effect wrongly, which was corrected afterwards. 25 more functions became questions. What the run said about tables was not reviewed, so it is not counted here.
+
 Trying beats reading. In an earlier batch, one rule looked like a proper team check. Shortened, it said `exists (… where w.id = workspace_id and wm.user_id = auth.uid())`. Inside that subquery `workspace_id` quietly meant the joined table's column, not the project's. So every customer with a workspace of their own could change everybody's projects. The rule reads correctly, and the rebuilt database still let Sam in.
 
 ## How it works
@@ -98,7 +110,7 @@ Trying beats reading. In an earlier batch, one rule looked like a proper team ch
 flowchart TD
   IN["GitHub link, pasted SQL or a folder"] --> RB["Rebuild the project in PostgreSQL, in memory"]
   RB --> PO["Move in Alice, Sam and a teammate"]
-  PO --> BR["Break in: five people, every table"]
+  PO --> BR["Break in: five people, every table and function"]
   BR --> JU{"Which open doors are wrong?"}
   CA(["Cartographer, AI<br/>what is each table for?"]) -.-> JU
   JU -- "not clear" --> Q["Ask the developer"]
@@ -108,6 +120,26 @@ flowchart TD
   G -- "rejected, with the reasons" --> RE
   G -- "passed" --> OUT["Migration and tested rollback"]
 ```
+
+### Functions that skip the rules
+
+A function marked `SECURITY DEFINER` runs with its creator's rights, and Supabase offers it to every visitor as `rpc('name')`. The rules on the tables do not apply to it. Trespass calls each one as a visitor and as Sam, with what a stranger can know about Alice, and compares the database before and after. What counts is what happened:
+
+- Alice's data came back, or one of her rows changed or disappeared
+- the caller gained a role or credit that they picked themselves
+- something new exists in Alice's name
+
+This check looks right, and every customer who tries it on somebody else's order is refused:
+
+```sql
+if v_owner <> auth.uid() then
+  raise exception 'This is not your order';
+end if;
+```
+
+Without an account `auth.uid()` is null. The comparison is then neither true nor false, nothing is raised, and the visitor gets through. Trespass finds this by being that visitor.
+
+The code of a function is never rewritten. Either it follows the caller's rights from now on (`SECURITY INVOKER`), or fewer people may call it. If neither holds in all three gates, the report says so and names what to check in the code.
 
 ### Two AI agents with narrow jobs
 
@@ -183,9 +215,9 @@ npm run dev                  # http://localhost:3000
 | Command | What it does |
 | --- | --- |
 | `npm run check:access -- --repo <github-url>` | Checks a public project. Also takes `--dir <folder>` or `--file <file.sql>`; `--help` lists the rest |
-| `npm test` | 67 tests, no API key needed. Most run whole checks against a real sandbox |
+| `npm test` | 76 tests, no API key needed. Most run whole checks against a real sandbox |
 | `npm run typecheck` / `npm run build` | Types and production build, as in CI |
-| `npm run record:samples -- --llm` | Runs the three examples again and stores the reports shown on the site |
+| `npm run record:samples -- --llm` | Runs the four examples again and stores the reports shown on the site |
 
 `check:access` exits with `0` when nothing is proven, `1` when there are proven problems and `2` when it could not run, so it can guard a pull request. [docs/examples/trespass.yml](docs/examples/trespass.yml) is a GitHub Actions workflow that does that.
 
@@ -223,7 +255,8 @@ It is one Next.js app. On Vercel it runs on the Hobby plan: a check is a single 
 
 ## What it does not do
 
-- **Not covered yet:** database functions called over the API, storage buckets, Edge Functions, and roles that an app reads from signup metadata. A clean result means that strangers stayed out of your tables and views, not that the whole app is safe.
+- **Not covered yet:** storage buckets, Edge Functions, and roles that an app reads from signup metadata. A clean result means that strangers stayed out of your tables, views and functions, not that the whole app is safe.
+- **Some functions cannot be judged.** One that returns nothing but a total or a yes or no is left alone. One with an open-ended loop, or one that needs something the sandbox lacks, is listed as not tried.
 - **It reads migrations, not your live database.** If you change rules in the dashboard, run `supabase db pull` first.
 - **It can be wrong.** In the field test 7 of 95 reports were. Rows that are addressed to a role instead of a person are a known cause.
 - **With AI on, schema leaves the server.** Names, columns and rules of the tables strangers can reach go to the model provider. Rows never do: all of them are made up. `SP_LLM_MODE=off` keeps everything local.
@@ -235,7 +268,7 @@ It is one Next.js app. On Vercel it runs on the Hobby plan: a check is a single 
 src/
   app/                  pages, and the routes /api/checks and /api/health
   components/check/     check page, report, questions
-  lib/samples/          the three example projects and their recorded reports
+  lib/samples/          the four example projects and their recorded reports
   server/
     access/             the engine: rebuild, populate, probes, intent, findings, repair, verify
     agents/             the Cartographer and the Repairer
@@ -252,7 +285,7 @@ tests/                     access-judging.test.ts is the place to start
 
 ## Credits
 
-Built on [Next.js](https://nextjs.org), [React](https://react.dev), [Tailwind CSS](https://tailwindcss.com), [Motion](https://motion.dev), [Lucide](https://lucide.dev), [clsx](https://github.com/lukeed/clsx), [tailwind-merge](https://github.com/dcastil/tailwind-merge) and [Zod](https://zod.dev) (MIT or ISC), and on the [AI SDK](https://ai-sdk.dev), [PGlite](https://pglite.dev) and TypeScript (Apache 2.0). SQL is parsed by [libpg-query](https://www.npmjs.com/package/libpg-query) (MIT), which wraps [libpg_query](https://github.com/pganalyze/libpg_query) by pganalyze (BSD) and with it PostgreSQL's own parser. Fonts: Geist, Geist Mono and Newsreader (SIL Open Font License). Claude models by Anthropic are called over its API. OpenAI, Google and DeepSeek are supported and switched off by default. The three example projects were written for this site.
+Built on [Next.js](https://nextjs.org), [React](https://react.dev), [Tailwind CSS](https://tailwindcss.com), [Motion](https://motion.dev), [Lucide](https://lucide.dev), [clsx](https://github.com/lukeed/clsx), [tailwind-merge](https://github.com/dcastil/tailwind-merge) and [Zod](https://zod.dev) (MIT or ISC), and on the [AI SDK](https://ai-sdk.dev), [PGlite](https://pglite.dev) and TypeScript (Apache 2.0). SQL is parsed by [libpg-query](https://www.npmjs.com/package/libpg-query) (MIT), which wraps [libpg_query](https://github.com/pganalyze/libpg_query) by pganalyze (BSD) and with it PostgreSQL's own parser. Fonts: Geist, Geist Mono and Newsreader (SIL Open Font License). Claude models by Anthropic are called over its API. OpenAI, Google and DeepSeek are supported and switched off by default. The four example projects were written for this site.
 
 Trespass is not affiliated with Supabase.
 

@@ -3,6 +3,7 @@ import { quoteIdent } from "../sql/quote";
 import { splitStatements } from "../sql/parser";
 import { readCatalog, teamOf } from "./catalog";
 import { findLeaks } from "./findings";
+import { buildCalls, findFunctionLeaks, runCalls, worked, type CallResult } from "./functions";
 import { appliesTo, covers, expected, misnamedServerRule, privateColumns } from "./intent";
 import type { Population } from "./populate";
 import { buildProbes, powerColumns, runProbes } from "./probes";
@@ -19,6 +20,9 @@ export interface AccessState {
   judging: Judging;
   /** Ids of the probes that have to keep working: what the app does legitimately today. */
   legit: Set<string>;
+  /** The same for functions the API offers. */
+  calls: CallResult[];
+  legitCalls: Set<string>;
 }
 
 const literal = (v: unknown) => (typeof v === "boolean" ? String(v) : `'${String(v).replace(/'/g, "''")}'`);
@@ -307,10 +311,51 @@ export async function repairWithRules(state: AccessState, table: string): Promis
   return { table, statements, summary, author: "rules", model: "rule-engine" };
 }
 
+/**
+ * The repair of one function. Its code is never rewritten: either it works with the caller's own
+ * rights from now on, so that the rules on the tables decide, or fewer people may call it. The
+ * first way that shuts the door and keeps what people rightly use is the fix. `others` are the
+ * fixes of the tables, which the function has to live with.
+ */
+export async function repairFunction(state: AccessState, label: string, others: TableFix[]): Promise<TableFix | null> {
+  const { sb, pop, intents, calls, legitCalls } = state;
+  const fn = state.cat.functions.find((f) => f.label === label);
+  const findings = state.findings.filter((f) => f.table === label && f.sure);
+  if (!fn || !findings.length) return null;
+  const needed = calls.filter((c) => c.fn === label && legitCalls.has(c.id) && c.actor !== "server");
+  const own = calls.filter((c) => c.fn === label && c.actor === "owner" && worked(c));
+  const revoke = (from: string, to: string) => [`REVOKE EXECUTE ON FUNCTION ${fn.signature} FROM ${from}`, `GRANT EXECUTE ON FUNCTION ${fn.signature} TO ${to}`];
+  const follow = { statements: [`ALTER FUNCTION ${fn.signature} SECURITY INVOKER`], summary: "This makes the function follow the rules of the tables behind it, like any other request." };
+  const members = { statements: revoke("PUBLIC, anon", "authenticated, service_role"), summary: "This lets only people with an account call the function." };
+  const server = { statements: revoke("PUBLIC, anon, authenticated", "service_role"), summary: "This lets only the server call the function." };
+  const ways = needed.length ? (findings.every((f) => f.actors.every((a) => a === "visitor")) ? [members, follow] : [follow]) : findings.every((f) => f.kind === "function_leak") ? [follow, server] : [server];
+
+  return trial(sb, async () => {
+    for (const s of others.flatMap((f) => f.statements)) await sb.exec(s);
+    for (const way of ways) {
+      const holds = await attempt(sb, async () => {
+        for (const s of way.statements) await sb.exec(s);
+        const cat = await readCatalog(sb);
+        const again = await runCalls(sb, cat, pop, buildCalls(cat, pop, calls).filter((c) => c.fn === label));
+        const now = new Map(again.map((c) => [c.id, c]));
+        if (needed.some((c) => !worked(now.get(c.id)))) return false;
+        // Following the rules is only worth it when Alice still gets her own rows that way.
+        if (way === follow && !own.some((c) => worked(now.get(c.id)))) return false;
+        return !findFunctionLeaks(cat, pop, intents, again, state.judging).findings.some((f) => findings.some((x) => x.id === f.id));
+      }).catch(() => false);
+      if (holds) return { table: label, ...way, author: "rules" as const, model: "rule-engine" };
+    }
+    return null;
+  });
+}
+
 /** What the developer has to change in the app itself, when a fix cannot hide it. */
 export function appChanges(fixes: TableFix[], findings: Finding[] = []): string[] {
   const out: string[] = [];
+  const left = [...new Set(findings.filter((f) => f.sure && f.kind.startsWith("function_") && !fixes.some((x) => x.table === f.table)).map((f) => f.table))];
+  if (left.length) out.push(`${left.join(", ")}: no permission can tell the right people from the wrong ones here. Compare the row's owner with auth.uid() in the code of the function, and refuse when auth.uid() is null.`);
   for (const f of fixes) {
+    if (f.statements.some((s) => /^REVOKE EXECUTE ON FUNCTION .* FROM PUBLIC, anon, authenticated$/.test(s)) && findings.some((x) => x.table === f.table)) out.push(`Only your server can call ${f.table} now. If the app calls it from the browser, move that call into an Edge Function or an API route.`);
     if (findings.some((x) => x.table === f.table && x.kind === "join" && x.sure)) out.push(`People can no longer add themselves to ${f.table}. If your app accepts invitations that way, let a member or your server add the new person.`);
     const raised = findings.find((x) => x.table === f.table && x.kind === "self_promotion" && x.sure && x.actors.includes("teammate"));
     if (raised) out.push(`Nobody can change ${raised.columns.join(", ")} on ${f.table} through the API any more, the people who run the team included. Let your server do it.`);
@@ -322,7 +367,7 @@ export function appChanges(fixes: TableFix[], findings: Finding[] = []): string[
   return out;
 }
 
-const SAFE_KINDS = new Set(["CreatePolicyStmt", "AlterPolicyStmt", "DropStmt", "AlterTableStmt", "GrantStmt", "CreateFunctionStmt", "CreateSchemaStmt", "ViewStmt"]);
+const SAFE_KINDS = new Set(["CreatePolicyStmt", "AlterPolicyStmt", "DropStmt", "AlterTableStmt", "GrantStmt", "CreateFunctionStmt", "CreateSchemaStmt", "ViewStmt", "AlterFunctionStmt"]);
 
 /**
  * A fix may only touch access: no data, no columns, no tables. Returns why a statement is
@@ -343,6 +388,12 @@ export async function refuseStatement(sql: string, tables: ReadonlySet<string>):
     if (rv.schemaname && rv.schemaname !== "public") return `touches schema ${rv.schemaname}`;
     return tables.has(rv.relname) ? null : `touches ${rv.relname}, which has no finding`;
   };
+  if (kind === "AlterFunctionStmt") {
+    const name = (node.func?.objname ?? []).map((x: { String?: { sval?: string } }) => x.String?.sval).at(-1) as string | undefined;
+    if (!name || ![...tables].some((t) => t.startsWith(`${name}(`))) return `touches the function ${name ?? "?"}, which has no finding`;
+    const only = (node.actions ?? []).every((a: { DefElem?: { defname?: string; arg?: { Boolean?: { boolval?: boolean } } } }) => a.DefElem?.defname === "security" && !a.DefElem.arg?.Boolean?.boolval);
+    return only ? null : "may only make a function run with the caller's rights";
+  }
   if (kind === "CreatePolicyStmt" || kind === "AlterPolicyStmt") return target(node.table);
   if (kind === "DropStmt") {
     if (node.removeType !== "OBJECT_POLICY") return "may only drop policies";

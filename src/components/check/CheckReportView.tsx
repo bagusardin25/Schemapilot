@@ -8,6 +8,7 @@ import { AccessTable } from "./AccessTable";
 import { ActivityList } from "./ActivityList";
 import { BreakInCard } from "./BreakInCard";
 import { DownloadFix, FixSql } from "./FixSql";
+import { FunctionList } from "./FunctionList";
 import { Questions } from "./Questions";
 
 export const GATE_NAME: Record<GateResult["gate"], string> = {
@@ -100,6 +101,7 @@ export function CheckReportView({ report, headingLevel = "h1", actions, onAnswer
         intro={report.fixes.length ? "Every table in the project, as strangers found it and as the fix leaves it." : "Every table in the project, as strangers found it."}
       >
         <AccessTable report={report} />
+        <FunctionList report={report} />
         {accepted.length > 0 && (
           <div className="mt-8 max-w-3xl">
             <h3 className="text-[15px] font-medium text-fg">Left open on purpose, as you said</h3>
@@ -124,6 +126,7 @@ export function CheckReportView({ report, headingLevel = "h1", actions, onAnswer
               <BreakInCard key={f.id} finding={f} />
             ))}
           </ul>
+          {report.fixes.length === 0 && <AppChanges changes={report.appChanges} />}
         </Section>
       )}
 
@@ -149,16 +152,7 @@ export function CheckReportView({ report, headingLevel = "h1", actions, onAnswer
             ))}
           </ul>
           <FixSql report={report} />
-          {report.appChanges.length > 0 && (
-            <div className="tone-amber tinted mt-4 rounded-lg p-4">
-              <h3 className="text-sm font-medium text-fg">Check this in your app&apos;s code</h3>
-              <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm leading-relaxed text-fg-muted">
-                {report.appChanges.map((c) => (
-                  <li key={c}>{c}</li>
-                ))}
-              </ul>
-            </div>
-          )}
+          <AppChanges changes={report.appChanges} />
         </Section>
       )}
 
@@ -178,7 +172,11 @@ export function CheckReportView({ report, headingLevel = "h1", actions, onAnswer
             ))}
             <p className="flex gap-2.5">
               <Info className="mt-1 h-3.5 w-3.5 shrink-0 text-fg-subtle" aria-hidden="true" />
-              <span>Tables and views are covered. Database functions called over the API, storage buckets and Edge Functions are not.</span>
+              <span>
+                {report.functions
+                  ? "Tables, views and database functions called over the API are covered. Storage buckets and Edge Functions are not. A function that returns nothing but a total or a yes or no is not judged."
+                  : "Tables and views are covered. Database functions called over the API, storage buckets and Edge Functions are not."}
+              </span>
             </p>
             {skipped > 0 && (
               <details className="rounded-lg border border-line bg-surface px-4 py-3">
@@ -205,6 +203,21 @@ export function CheckReportView({ report, headingLevel = "h1", actions, onAnswer
         </div>
       </Section>
     </article>
+  );
+}
+
+/** What permissions alone cannot settle. */
+function AppChanges({ changes }: { changes: string[] }) {
+  if (!changes.length) return null;
+  return (
+    <div className="tone-amber tinted mt-4 rounded-lg p-4">
+      <h3 className="text-sm font-medium text-fg">Check this in your app&apos;s code</h3>
+      <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm leading-relaxed text-fg-muted">
+        {changes.map((c) => (
+          <li key={c} className="wrap-anywhere">{c}</li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

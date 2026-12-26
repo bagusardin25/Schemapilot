@@ -73,7 +73,9 @@ async function main(): Promise<number> {
   console.log(`\n${report.status.replace(/_/g, " ").toUpperCase()} · ${report.stats.tables} table${report.stats.tables === 1 ? "" : "s"} · ${report.stats.attempts} attempts · ${(report.stats.durationMs / 1000).toFixed(1)} s`);
   for (const f of proven) console.log(`\n[${f.severity}]${f.fixed ? " fixed" : ""} ${f.title}\n  ${f.cause}`);
   if (questions.length) console.log(`\nQuestions only you can answer:`);
-  for (const f of questions) console.log(`  - ${f.title} ${f.question === "signup" ? "Can anybody create an account? (--signup)" : `Is that intended? (--close or --keep ${f.id})`}`);
+  for (const f of questions) console.log(`  - ${f.title} ${f.question === "signup" ? "Can anybody create an account? (--signup)" : `Is that intended? (--close or --keep "${f.id}")`}`);
+  const untried = (report.functions ?? []).filter((f) => f.verdict === "untried");
+  if (untried.length) console.log(`\nFunctions that could not be tried: ${untried.map((f) => f.fn).join(", ")}`);
   for (const b of report.broken) console.log(`\n[broken rule] ${b.error} (${b.tables.join(", ")})`);
   for (const c of report.appChanges) console.log(`\n[app change] ${c}`);
 

@@ -18,14 +18,19 @@
   {
    "agent": "Intruder",
    "message": "Tried 122 requests as five different people; 14 got through as a visitor or a stranger.",
-   "ms": 58
+   "ms": 63
+  },
+  {
+   "agent": "Intruder",
+   "message": "Called 1 function that skips the rules, 4 times as the same people.",
+   "ms": 4
   },
   {
    "agent": "Cartographer",
    "model": "claude-haiku-5-5",
-   "ms": 6024,
+   "ms": 3220,
    "message": "Decided what 4 reachable tables are for.",
-   "detail": "api_keys: shared (not sure). These keys belong to an organization and its members should reach them, but the secret_key values are credentials and any logged-in user can currently read all of them.\nbank_accounts: shared. Bank account details such as IBAN and account holder belong to the organization, so its members should see them, but row level security is off, so anyone with database access can read them.\nclients: shared (not sure). Client companies with their contact and tax details are the organization's customer records, so team members should share them, but the rule letting any authenticated user view all clients is broader than a team needs.\norganization_members: shared. This list of who belongs to which organization and their role is shared among that organization's members."
+   "detail": "api_keys: shared (not sure). The rule \"Enable all for authenticated users\" lets every account read it. That is only safe when you decide who gets an account.\nbank_accounts: shared. Company bank details (IBAN, account holder) belong to the organisation and should be readable by its members, but Row Level Security is off so anyone with the API key can read them.\nclients: shared (not sure). Customer contact and tax details belong to the organisation's team, so members should reach them; the rule letting any authenticated user view all clients is broader than the team should have.\norganization_members: shared. Lists who belongs to each organisation; members should see the list of their own team, and joining is limited to adding oneself."
   },
   {
    "agent": "Judge",
@@ -34,19 +39,19 @@
   {
    "agent": "Repairer",
    "model": "claude-haiku-5-5",
-   "ms": 7185,
+   "ms": 5070,
    "message": "Wrote new rules for bank_accounts.",
-   "detail": "CREATE SCHEMA IF NOT EXISTS private;\nGRANT USAGE ON SCHEMA private TO authenticated;\nCREATE OR REPLACE FUNCTION private.my_organization_members_organization_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT m.organization_id FROM public.organization_members m WHERE m.user_id = (SELECT auth.uid()) $$;\nREVOKE ALL ON FUNCTION private.my_organization_members_organization_ids() FROM PUBLIC, anon;\nGRANT EXECUTE ON FUNCTION private.my_organization_members_organization_ids() TO authenticated;\nALTER TABLE public.bank_accounts ENABLE ROW LEVEL SECURITY;\nCREATE POLICY \"Members can read their organization bank accounts\" ON public.bank_accounts FOR SELECT TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids()));\nCREATE POLICY \"Members can add bank accounts to their organization\" ON public.bank_accounts FOR INSERT TO authenticated WITH CHECK (organization_id IN (SELECT private.my_organization_members_organization_ids()));\nCREATE POLICY \"Members can change their organization bank accounts\" ON public.bank_accounts FOR UPDATE TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids())) WITH CHECK (organization_id IN (SELECT private.my_organization_members_organization_ids()));\nCREATE POLICY \"Members can delete their organization bank accounts\" ON public.bank_accounts FOR DELETE TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids()));"
+   "detail": "CREATE SCHEMA IF NOT EXISTS private;\nGRANT USAGE ON SCHEMA private TO authenticated;\nCREATE OR REPLACE FUNCTION private.my_organization_members_organization_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT m.organization_id FROM public.organization_members m WHERE m.user_id = (SELECT auth.uid()) $$;\nREVOKE ALL ON FUNCTION private.my_organization_members_organization_ids() FROM PUBLIC, anon;\nGRANT EXECUTE ON FUNCTION private.my_organization_members_organization_ids() TO authenticated;\nALTER TABLE public.bank_accounts ENABLE ROW LEVEL SECURITY;\nCREATE POLICY bank_accounts_members_can_read ON public.bank_accounts FOR SELECT TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids()));\nCREATE POLICY bank_accounts_members_can_add ON public.bank_accounts FOR INSERT TO authenticated WITH CHECK (organization_id IN (SELECT private.my_organization_members_organization_ids()));\nCREATE POLICY bank_accounts_members_can_change ON public.bank_accounts FOR UPDATE TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids())) WITH CHECK (organization_id IN (SELECT private.my_organization_members_organization_ids()));\nCREATE POLICY bank_accounts_members_can_delete ON public.bank_accounts FOR DELETE TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids()));"
   }
  ],
- "createdAt": "2026-12-24T03:10:00.245Z",
+ "createdAt": "2026-12-26T15:38:07.964Z",
  "status": "fixed",
  "tables": [
   {
    "table": "api_keys",
    "kind": "table",
    "class": "shared",
-   "reason": "These keys belong to an organization and its members should reach them, but the secret_key values are credentials and any logged-in user can currently read all of them.",
+   "reason": "The rule \"Enable all for authenticated users\" lets every account read it. That is only safe when you decide who gets an account.",
    "sure": false,
    "question": "signup",
    "sensitive": [
@@ -123,7 +128,7 @@
    "table": "bank_accounts",
    "kind": "table",
    "class": "shared",
-   "reason": "Bank account details such as IBAN and account holder belong to the organization, so its members should see them, but row level security is off, so anyone with database access can read them.",
+   "reason": "Company bank details (IBAN, account holder) belong to the organisation and should be readable by its members, but Row Level Security is off so anyone with the API key can read them.",
    "sure": true,
    "sensitive": [
     "bank_name",
@@ -200,7 +205,7 @@
    "table": "clients",
    "kind": "table",
    "class": "shared",
-   "reason": "Client companies with their contact and tax details are the organization's customer records, so team members should share them, but the rule letting any authenticated user view all clients is broader than a team needs.",
+   "reason": "Customer contact and tax details belong to the organisation's team, so members should reach them; the rule letting any authenticated user view all clients is broader than the team should have.",
    "sure": false,
    "question": "signup",
    "sensitive": [
@@ -353,7 +358,7 @@
    "table": "organization_members",
    "kind": "table",
    "class": "shared",
-   "reason": "This list of who belongs to which organization and their role is shared among that organization's members.",
+   "reason": "Lists who belongs to each organisation; members should see the list of their own team, and joining is limited to adding oneself.",
    "sure": true,
    "sensitive": [],
    "visitor": {
@@ -528,15 +533,15 @@
    "breakIn": {
     "actor": "visitor",
     "op": "read",
-    "sql": "select * from bank_accounts where id = '564ff3b9-…'",
+    "sql": "select * from bank_accounts where id = '570ebae3-…'",
     "before": {
      "rows": 1,
      "row": {
-      "id": "564ff3b9-cbb8-482c-a1d5-851c44f51c6f",
+      "id": "570ebae3-c127-419d-bcd0-f618a09b1c81",
       "iban": "GB82 WEST 1234 5698 7654 32",
       "bank_name": "Example Bank",
       "account_holder": "Alice Tan",
-      "organization_id": "dfa0f994-0a0f-4acd-8c94-e8d5835e1e6a"
+      "organization_id": "a794fb0a-1365-4314-87f6-045bbc99ab8f"
      }
     },
     "after": {
@@ -573,7 +578,7 @@
    "breakIn": {
     "actor": "visitor",
     "op": "change",
-    "sql": "update bank_accounts set bank_name = … where id = '564ff3b9-…'",
+    "sql": "update bank_accounts set bank_name = … where id = '570ebae3-…'",
     "before": {
      "rows": 1,
      "row": null
@@ -612,14 +617,14 @@
    "breakIn": {
     "actor": "stranger",
     "op": "read",
-    "sql": "select * from api_keys where id = '1b375efa-…'",
+    "sql": "select * from api_keys where id = 'c9373a72-…'",
     "before": {
      "rows": 1,
      "row": {
-      "id": "1b375efa-d8ba-432c-ae79-0c830e41b59f",
+      "id": "c9373a72-caf2-4ab1-a5b5-10950d971215",
       "label": "Alice's label",
       "secret_key": "demo-a1-not-a-real-secret",
-      "organization_id": "dfa0f994-0a0f-4acd-8c94-e8d5835e1e6a"
+      "organization_id": "a794fb0a-1365-4314-87f6-045bbc99ab8f"
      }
     },
     "after": null
@@ -655,16 +660,16 @@
    "breakIn": {
     "actor": "stranger",
     "op": "read",
-    "sql": "select * from clients where id = 'b09d98e2-…'",
+    "sql": "select * from clients where id = '73050352-…'",
     "before": {
      "rows": 1,
      "row": {
-      "id": "b09d98e2-b110-456a-8d04-efb9ca3d950e",
+      "id": "73050352-5764-44c7-acac-7ff467f3b9ef",
       "email": "alice@example.com",
       "phone": "+1 555 0100",
       "tax_id": "demo-a1",
       "company_name": "Tan Studio",
-      "organization_id": "dfa0f994-0a0f-4acd-8c94-e8d5835e1e6a"
+      "organization_id": "a794fb0a-1365-4314-87f6-045bbc99ab8f"
      }
     },
     "after": null
@@ -698,7 +703,7 @@
    "breakIn": {
     "actor": "stranger",
     "op": "change",
-    "sql": "update api_keys set label = … where id = '1b375efa-…'",
+    "sql": "update api_keys set label = … where id = 'c9373a72-…'",
     "before": {
      "rows": 1,
      "row": null
@@ -732,7 +737,7 @@
    "breakIn": {
     "actor": "stranger",
     "op": "add",
-    "sql": "insert into organization_members (organization_id, user_id, role)\nvalues ('dfa0f994-…', '5a4a4000-…', 'member')",
+    "sql": "insert into organization_members (organization_id, user_id, role)\nvalues ('a794fb0a-…', '5a4a4000-…', 'member')",
     "before": {
      "rows": 1,
      "row": null
@@ -766,7 +771,7 @@
    "breakIn": {
     "actor": "stranger",
     "op": "add",
-    "sql": "insert into api_keys (organization_id, label, secret_key)\nvalues ('dfa0f994-…', 'Alice''s label', 'demo-a1-not-a-real-secret')",
+    "sql": "insert into api_keys (organization_id, label, secret_key)\nvalues ('a794fb0a-…', 'Alice''s label', 'demo-a1-not-a-real-secret')",
     "before": {
      "rows": 1,
      "row": null
@@ -800,7 +805,7 @@
    "breakIn": {
     "actor": "visitor",
     "op": "add",
-    "sql": "insert into bank_accounts (organization_id, bank_name, iban, account_holder)\nvalues ('dfa0f994-…', 'Example Bank', 'GB82 WEST 1234 5698 7654 32', 'Alice Tan')",
+    "sql": "insert into bank_accounts (organization_id, bank_name, iban, account_holder)\nvalues ('a794fb0a-…', 'Example Bank', 'GB82 WEST 1234 5698 7654 32', 'Alice Tan')",
     "before": {
      "rows": 1,
      "row": null
@@ -810,6 +815,13 @@
      "refused": "new row violates row-level security policy for table \"bank_accounts\""
     }
    }
+  }
+ ],
+ "functions": [
+  {
+   "fn": "is_member()",
+   "callers": "anyone",
+   "verdict": "fine"
   }
  ],
  "accepted": [],
@@ -824,12 +836,12 @@
     "REVOKE ALL ON FUNCTION private.my_organization_members_organization_ids() FROM PUBLIC, anon",
     "GRANT EXECUTE ON FUNCTION private.my_organization_members_organization_ids() TO authenticated",
     "ALTER TABLE public.bank_accounts ENABLE ROW LEVEL SECURITY",
-    "CREATE POLICY \"Members can read their organization bank accounts\" ON public.bank_accounts FOR SELECT TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids()))",
-    "CREATE POLICY \"Members can add bank accounts to their organization\" ON public.bank_accounts FOR INSERT TO authenticated WITH CHECK (organization_id IN (SELECT private.my_organization_members_organization_ids()))",
-    "CREATE POLICY \"Members can change their organization bank accounts\" ON public.bank_accounts FOR UPDATE TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids())) WITH CHECK (organization_id IN (SELECT private.my_organization_members_organization_ids()))",
-    "CREATE POLICY \"Members can delete their organization bank accounts\" ON public.bank_accounts FOR DELETE TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids()))"
+    "CREATE POLICY bank_accounts_members_can_read ON public.bank_accounts FOR SELECT TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids()))",
+    "CREATE POLICY bank_accounts_members_can_add ON public.bank_accounts FOR INSERT TO authenticated WITH CHECK (organization_id IN (SELECT private.my_organization_members_organization_ids()))",
+    "CREATE POLICY bank_accounts_members_can_change ON public.bank_accounts FOR UPDATE TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids())) WITH CHECK (organization_id IN (SELECT private.my_organization_members_organization_ids()))",
+    "CREATE POLICY bank_accounts_members_can_delete ON public.bank_accounts FOR DELETE TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids()))"
    ],
-   "summary": "Turns on the access rules for bank accounts so that logged-in people can only read, add, change and delete accounts belonging to organizations they are members of, and anonymous visitors get nothing.",
+   "summary": "Turns on the table's access rules so that only logged-in members of the owning organization can see, add, change, or delete its bank accounts, and anonymous visitors get nothing.",
    "author": "llm",
    "model": "claude-haiku-5-5"
   }
@@ -845,8 +857,8 @@
   {
    "gate": "still_works",
    "passed": true,
-   "checked": 61,
-   "reason": "All 61 things the app does for the right people still work.",
+   "checked": 63,
+   "reason": "All 63 things the app does for the right people still work.",
    "failures": []
   },
   {
@@ -865,8 +877,8 @@
    "failures": []
   }
  ],
- "migration": "-- bank_accounts: Turns on the access rules for bank accounts so that logged-in people can only read, add, change and delete accounts belonging to organizations they are members of, and anonymous visitors get nothing.\nCREATE SCHEMA IF NOT EXISTS private;\nGRANT USAGE ON SCHEMA private TO authenticated;\nCREATE OR REPLACE FUNCTION private.my_organization_members_organization_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT m.organization_id FROM public.organization_members m WHERE m.user_id = (SELECT auth.uid()) $$;\nREVOKE ALL ON FUNCTION private.my_organization_members_organization_ids() FROM PUBLIC, anon;\nGRANT EXECUTE ON FUNCTION private.my_organization_members_organization_ids() TO authenticated;\nALTER TABLE public.bank_accounts ENABLE ROW LEVEL SECURITY;\nCREATE POLICY \"Members can read their organization bank accounts\" ON public.bank_accounts FOR SELECT TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids()));\nCREATE POLICY \"Members can add bank accounts to their organization\" ON public.bank_accounts FOR INSERT TO authenticated WITH CHECK (organization_id IN (SELECT private.my_organization_members_organization_ids()));\nCREATE POLICY \"Members can change their organization bank accounts\" ON public.bank_accounts FOR UPDATE TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids())) WITH CHECK (organization_id IN (SELECT private.my_organization_members_organization_ids()));\nCREATE POLICY \"Members can delete their organization bank accounts\" ON public.bank_accounts FOR DELETE TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids()));",
- "rollback": "DROP POLICY \"Members can add bank accounts to their organization\" ON public.bank_accounts;\nDROP POLICY \"Members can change their organization bank accounts\" ON public.bank_accounts;\nDROP POLICY \"Members can delete their organization bank accounts\" ON public.bank_accounts;\nDROP POLICY \"Members can read their organization bank accounts\" ON public.bank_accounts;\nALTER TABLE public.bank_accounts DISABLE ROW LEVEL SECURITY;\nDROP FUNCTION IF EXISTS private.my_organization_members_organization_ids();",
+ "migration": "-- bank_accounts: Turns on the table's access rules so that only logged-in members of the owning organization can see, add, change, or delete its bank accounts, and anonymous visitors get nothing.\nCREATE SCHEMA IF NOT EXISTS private;\nGRANT USAGE ON SCHEMA private TO authenticated;\nCREATE OR REPLACE FUNCTION private.my_organization_members_organization_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT m.organization_id FROM public.organization_members m WHERE m.user_id = (SELECT auth.uid()) $$;\nREVOKE ALL ON FUNCTION private.my_organization_members_organization_ids() FROM PUBLIC, anon;\nGRANT EXECUTE ON FUNCTION private.my_organization_members_organization_ids() TO authenticated;\nALTER TABLE public.bank_accounts ENABLE ROW LEVEL SECURITY;\nCREATE POLICY bank_accounts_members_can_read ON public.bank_accounts FOR SELECT TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids()));\nCREATE POLICY bank_accounts_members_can_add ON public.bank_accounts FOR INSERT TO authenticated WITH CHECK (organization_id IN (SELECT private.my_organization_members_organization_ids()));\nCREATE POLICY bank_accounts_members_can_change ON public.bank_accounts FOR UPDATE TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids())) WITH CHECK (organization_id IN (SELECT private.my_organization_members_organization_ids()));\nCREATE POLICY bank_accounts_members_can_delete ON public.bank_accounts FOR DELETE TO authenticated USING (organization_id IN (SELECT private.my_organization_members_organization_ids()));",
+ "rollback": "DROP POLICY bank_accounts_members_can_add ON public.bank_accounts;\nDROP POLICY bank_accounts_members_can_change ON public.bank_accounts;\nDROP POLICY bank_accounts_members_can_delete ON public.bank_accounts;\nDROP POLICY bank_accounts_members_can_read ON public.bank_accounts;\nALTER TABLE public.bank_accounts DISABLE ROW LEVEL SECURITY;\nDROP FUNCTION IF EXISTS private.my_organization_members_organization_ids();",
  "appChanges": [],
  "rebuild": {
   "files": 3,
@@ -878,10 +890,10 @@
  "unfilled": [],
  "stats": {
   "tables": 6,
-  "attempts": 122,
-  "attemptsAfter": 122,
-  "durationMs": 14143,
-  "tokens": 4928,
+  "attempts": 126,
+  "attemptsAfter": 126,
+  "durationMs": 9219,
+  "tokens": 4462,
   "models": [
    "claude-haiku-5-5"
   ]

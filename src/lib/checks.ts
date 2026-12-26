@@ -1,4 +1,4 @@
-import type { AccessReport, AccessRow, CheckEvent, CheckStage, FindingReport, TableReport } from "@/server/access/check";
+import type { AccessReport, AccessRow, CheckEvent, CheckStage, FindingReport, FunctionReport, TableReport } from "@/server/access/check";
 import type { Answer, Answers, Op } from "@/server/access/types";
 
 /**
@@ -6,7 +6,7 @@ import type { Answer, Answers, Op } from "@/server/access/types";
  * Only types come from the server, so this file is safe in client bundles.
  */
 
-export type { AccessReport, Answer, Answers, FindingReport, TableReport };
+export type { AccessReport, Answer, Answers, FindingReport, FunctionReport, TableReport };
 
 export type Signup = "open" | "closed";
 

@@ -25,3 +25,27 @@ export const FIELD_TEST = {
   closed: 84,
   medianSeconds: 1.4,
 } as const;
+
+/**
+ * The same for functions that skip the rules, once the engine could call them: 160 other public
+ * projects that it had not seen before, rule engine only, on 26 December 2026. All ten reports
+ * were read against the functions' own code and held up. One of them described the effect
+ * wrongly, which was corrected afterwards. What it said about tables was not reviewed, so it is
+ * not counted anywhere.
+ */
+export const FUNCTION_TEST = {
+  date: "26 December 2026",
+  projects: 160,
+  finished: 159,
+  /** Projects that offer such functions, and how many functions that is. */
+  projectsOffering: 84,
+  functions: 760,
+  /** Could not be called in the sandbox. */
+  untried: 101,
+  waysIn: 10,
+  projectsOpen: 6,
+  /** Of those projects, the ones in which no table had a proven problem. */
+  projectsOtherwiseLocked: 3,
+  waysInWithoutAccount: 9,
+  closed: 10,
+} as const;
