@@ -41,7 +41,7 @@ const SECTIONS = [
     body: "The database can prove who gets in. It cannot know who should. That is the first model's job, and writing the repair is the second's. Rule-based code does both jobs first or as a backup, so a check always finishes, with or without a model.",
     specs: [
       ["Cartographer", "Reads names, columns and rules of the tables strangers can reach, and decides what each one is for. When it disagrees with the rule-based reading, the result becomes a question to the developer."],
-      ["Repairer", "Gets the proven problems and the list of things that must keep working, and writes the smallest change per table. A rejected draft goes back with the exact reasons, to a different model."],
+      ["Repairer", "Gets the proven problems and the list of things that must keep working, and writes the smallest change per table. A rejected draft goes back with the exact reasons."],
       ["Everybody else is code", "Rebuilding, filling, breaking in, judging evidence and all three gates are deterministic. After two rejected drafts the rule engine writes the last one."],
     ],
   },
@@ -135,7 +135,7 @@ export default function ArchitecturePage() {
           <section id="code" aria-labelledby="code-heading" className="scroll-mt-24 border-b border-line py-12">
             <h2 id="code-heading" className="display-serif text-[1.75rem] sm:text-[2rem]">The loop in code</h2>
             <p className="mt-4 max-w-2xl text-[15px] leading-[1.7] text-fg-muted">
-              The proof decides every retry. Models come from up to four providers that stand in for each other: if one fails or answers nonsense, the next one is asked.
+              The proof decides every retry. Both agents run on Claude: if a model fails or answers nonsense, the rule engine does its job.
             </p>
             <SqlCodeBlock title="src/server/access/check.ts" language="ts" maxHeight="max-h-[480px]" code={LOOP} className="mt-6" />
           </section>

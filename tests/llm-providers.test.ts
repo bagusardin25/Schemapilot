@@ -8,6 +8,7 @@ import {
   generateStructured,
   LlmUnavailableError,
   modelChain,
+  parseProviders,
   parseRouting,
   PROVIDER_RING,
   providerModels,
@@ -55,13 +56,13 @@ const request = { tier: "fast" as const, schema: Schema, name: "Answer", instruc
 const ids = (ctx: LlmContext, ...args: Parameters<typeof modelChain> extends [unknown, ...infer R] ? R : never) => modelChain(ctx, ...args).map((m) => m.modelId);
 
 test("every agent has a lead provider and the others back it up in ring order", () => {
-  const ctx = context({ google: answers({}), openai: answers({}), anthropic: answers({}), deepseek: answers({}) });
+  const ctx = context({ google: answers({}), openai: answers({}), anthropic: answers({}), deepseek: answers({}) }, "repairer=openai");
   assert.deepEqual(ids(ctx, "fast", "cartographer"), ["anthropic-fast", "deepseek-fast", "google-fast", "openai-fast"]);
   assert.deepEqual(ids(ctx, "reasoning", "repairer"), ["openai-reasoning", "anthropic-reasoning", "deepseek-reasoning", "google-reasoning"]);
 });
 
 test("each new draft of a fix is led by the next provider in the ring", () => {
-  const ctx = context({ google: answers({}), openai: answers({}), deepseek: answers({}) });
+  const ctx = context({ google: answers({}), openai: answers({}), deepseek: answers({}) }, "repairer=openai");
   assert.deepEqual([0, 1, 2, 3].map((draft) => ids(ctx, "reasoning", "repairer", draft)[0]), ["openai-reasoning", "deepseek-reasoning", "google-reasoning", "openai-reasoning"]);
 });
 
@@ -72,9 +73,13 @@ test("a lead without a key hands its agent to the next configured provider", () 
   assert.deepEqual(ids(single, "fast", "cartographer", 2), ["openai-fast"]);
 });
 
-test("SP_LLM_ROUTING overrides the lead per agent and ignores nonsense", () => {
+test("Anthropic does all the work unless SP_LLM_PROVIDERS and SP_LLM_ROUTING say otherwise; nonsense is ignored", () => {
+  assert.deepEqual(parseProviders(""), ["anthropic"]);
+  assert.deepEqual(parseProviders("nobody"), ["anthropic"]);
+  assert.deepEqual(parseProviders("claude, gpt"), ["openai", "anthropic"]);
+  assert.deepEqual(parseRouting(""), { cartographer: "anthropic", repairer: "anthropic" });
   assert.deepEqual(parseRouting("repairer=deepseek, cartographer=gemini, bogus=openai"), { repairer: "deepseek", cartographer: "google" });
-  assert.deepEqual(parseRouting("cartographer=claude, repairer=nobody"), { cartographer: "anthropic", repairer: "openai" });
+  assert.deepEqual(parseRouting("cartographer=claude, repairer=nobody"), { cartographer: "anthropic", repairer: "anthropic" });
   const ctx = context({ google: answers({}), openai: answers({}), deepseek: answers({}) }, "repairer=deepseek");
   assert.equal(ids(ctx, "reasoning", "repairer")[0], "deepseek-reasoning");
 });
