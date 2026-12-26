@@ -31,6 +31,7 @@ const SECTIONS = [
     specs: [
       ["A visitor", "Has no account, only the public key that ships with every app."],
       ["Sam, a stranger", "Has an account and rows of his own, and tries to reach Alice's. He also tries to raise his own role, plan or credits."],
+      ["Functions are called too", "A database function can run with its creator's rights and skip every rule. Each one that the API offers is called as a visitor and as Sam. What counts is whether Alice's data came back or changed, not what the code looks like."],
       ["Alice, Tess and the server", "The owner, her teammate and the backend. What they can do today is what has to keep working tomorrow."],
     ],
   },
@@ -60,9 +61,9 @@ const SECTIONS = [
     id: "limits",
     nav: "Limits and privacy",
     title: "What it does not see, and what it forgets",
-    body: "A clean result means that strangers stayed out of the tables and views of these migrations. It is not a certificate for the whole app.",
+    body: "A clean result means that strangers stayed out of the tables, views and functions of these migrations. It is not a certificate for the whole app.",
     specs: [
-      ["Not covered", "Database functions called over the API, storage buckets, Edge Functions, and differences between the migrations and the live database."],
+      ["Not covered", "Storage buckets, Edge Functions, and differences between the migrations and the live database. A function that returns nothing but a total or a yes or no is not judged, and one with an open-ended loop is listed instead of called."],
       ["Not kept", "Reports describe open doors, so the server does not store them. They stay in the browser that ran the check."],
       ["Shared fairly", `${config.checksPerHour} checks per hour and visitor, the first ${config.aiChecksPerHour} with AI models. ${config.maxConcurrentChecks} run at a time, ${config.maxQueuedChecks} more can wait. A check stops after ${Math.round(config.checkTimeoutMs / 1000)} seconds.`],
     ],
@@ -78,6 +79,7 @@ const STACK = [
 
 const LOOP = `// src/server/access/check.ts, abridged
 const results = await runProbes(sb, cat, buildProbes(cat, pop));       // knock on every door
+const calls = await runCalls(sb, cat, pop, buildCalls(cat, pop));      // and call what skips the rules
 const { intents } = await runCartographer(llm, cat, results, byRules); // what is each table for?
 const { findings } = findLeaks(cat, pop, intents, results, answers);   // which open doors are wrong?
 

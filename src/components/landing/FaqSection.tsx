@@ -26,7 +26,7 @@ const QUESTIONS: { q: string; a: ReactNode }[] = [
   },
   {
     q: "What does it not check?",
-    a: "Database functions called over the API, storage buckets and Edge Functions. A clean result means strangers stayed out of your tables and views, not that the whole app is safe.",
+    a: "Storage buckets and Edge Functions. Database functions that the API offers are called and judged by what they do, except for the ones that only return a total or a yes or no. A clean result means strangers stayed out of your tables, views and functions, not that the whole app is safe.",
   },
   {
     q: "Who sees my result?",
