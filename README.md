@@ -130,7 +130,7 @@ The fix is applied to the rebuilt project and everybody knocks again.
 | `still_works` | Everything the owner, the teammate and the server could rightly do before still succeeds, and so does everything the developer left open on purpose |
 | `safe_to_ship` | Only access rules change, no door opens that was shut, and the rollback restores the old rules exactly. It is run to find out |
 
-A rejected draft goes back with the exact reasons, up to three times. Each retry is led by the next configured provider, and the last one always belongs to the rule engine. If a table still fails, it is taken out and the rest is proven again. Nothing unproven is offered for download.
+A rejected draft goes back with the exact reasons, up to three times. The last try always belongs to the rule engine. If a table still fails, it is taken out and the rest is proven again. Nothing unproven is offered for download.
 
 ### Questions instead of false alarms
 
@@ -147,7 +147,7 @@ Some doors are open on purpose. A product list should be public, and colleagues 
 
 | What happens | What Trespass does |
 | --- | --- |
-| A model times out, runs out of quota or answers nonsense | The next provider is asked, up to four of them. What fails hard is skipped for the rest of the check. If all fail, the rule engine answers |
+| A model times out, runs out of quota or answers nonsense | The rule engine answers. What fails hard is skipped for the rest of the check. If you allow more than one provider, the next one is asked first |
 | A model writes anything but access rules | The answer is refused before it runs |
 | A migration needs something the sandbox lacks | The statement is retried once its dependencies exist, then skipped and listed in the report. If that leaves a table's rules incomplete, whatever was seen there is a question, never a proven problem |
 | A rule calls itself without end | It is reported as a broken rule, and the rest of the project is still checked |
@@ -195,8 +195,9 @@ Everything is optional. [`.env.example`](.env.example) has the full list with co
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `DEEPSEEK_API_KEY` | none | Any subset turns the AI agents on |
-| `SP_LLM_ROUTING` | `cartographer=anthropic,repairer=openai` | Who leads each agent. The others back it up |
+| `ANTHROPIC_API_KEY` | none | Turns the AI agents on. Both run on Claude Haiku 5.5 |
+| `SP_LLM_PROVIDERS` | `anthropic` | Providers that may be used. `openai`, `google` and `deepseek` can join with a key of their own and then back each other up |
+| `SP_LLM_ROUTING` | `cartographer=anthropic,repairer=anthropic` | Who leads each agent |
 | `SP_LLM_MODE` | `auto` | `off` uses the rule engine only |
 | `GITHUB_TOKEN` | none | Raises GitHub's limit from 60 to 5,000 requests an hour. A check from a link needs three |
 | `SP_CHECKS_PER_HOUR` / `SP_AI_CHECKS_PER_HOUR` | `40` / `10` | Checks per visitor and hour, and how many of them may use AI |
@@ -251,7 +252,7 @@ tests/                     access-judging.test.ts is the place to start
 
 ## Credits
 
-Built on [Next.js](https://nextjs.org), [React](https://react.dev), [Tailwind CSS](https://tailwindcss.com), [Motion](https://motion.dev), [Lucide](https://lucide.dev), [clsx](https://github.com/lukeed/clsx), [tailwind-merge](https://github.com/dcastil/tailwind-merge) and [Zod](https://zod.dev) (MIT or ISC), and on the [AI SDK](https://ai-sdk.dev), [PGlite](https://pglite.dev) and TypeScript (Apache 2.0). SQL is parsed by [libpg-query](https://www.npmjs.com/package/libpg-query) (MIT), which wraps [libpg_query](https://github.com/pganalyze/libpg_query) by pganalyze (BSD) and with it PostgreSQL's own parser. Fonts: Geist, Geist Mono and Newsreader (SIL Open Font License). Models by Anthropic, OpenAI, Google and DeepSeek are called over their APIs. The three example projects were written for this site.
+Built on [Next.js](https://nextjs.org), [React](https://react.dev), [Tailwind CSS](https://tailwindcss.com), [Motion](https://motion.dev), [Lucide](https://lucide.dev), [clsx](https://github.com/lukeed/clsx), [tailwind-merge](https://github.com/dcastil/tailwind-merge) and [Zod](https://zod.dev) (MIT or ISC), and on the [AI SDK](https://ai-sdk.dev), [PGlite](https://pglite.dev) and TypeScript (Apache 2.0). SQL is parsed by [libpg-query](https://www.npmjs.com/package/libpg-query) (MIT), which wraps [libpg_query](https://github.com/pganalyze/libpg_query) by pganalyze (BSD) and with it PostgreSQL's own parser. Fonts: Geist, Geist Mono and Newsreader (SIL Open Font License). Claude models by Anthropic are called over its API. OpenAI, Google and DeepSeek are supported and switched off by default. The three example projects were written for this site.
 
 Trespass is not affiliated with Supabase.
 

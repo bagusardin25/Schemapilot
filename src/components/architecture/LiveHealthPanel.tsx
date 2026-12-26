@@ -224,9 +224,9 @@ export function LiveHealthPanel() {
           }
           detail={
             !data || !providers
-              ? "The providers stand in for each other, and the rule engine stands in for all of them."
+              ? "The rule engine stands in when no model answers."
               : data.llm.active
-                ? `${leadSummary || `${configured.length} provider${configured.length === 1 ? "" : "s"} configured`} · the others stand in${restingSummary ? ` · ${restingSummary}` : ""}`
+                ? `${leadSummary || `${configured.length} provider${configured.length === 1 ? "" : "s"} configured`} · ${configured.length > 1 ? "the others stand in" : "the rule engine stands in"}${restingSummary ? ` · ${restingSummary}` : ""}`
                 : "No model is configured, so the rule engine judges and repairs."
           }
         />

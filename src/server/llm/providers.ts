@@ -7,7 +7,8 @@ import type { z } from "zod";
 import { config } from "../config";
 
 /**
- * Model access for the two agents. Up to four providers (Gemini, OpenAI, Anthropic, DeepSeek) stand in for each other:
+ * Model access for the two agents. Anthropic does the work unless SP_LLM_PROVIDERS lets others in
+ * (Gemini, OpenAI, DeepSeek), which then stand in for each other:
  *
  * - Role routing: every agent has a lead provider.
  * - Backup: when the lead errors, times out or returns an answer the agent's own checks reject,
@@ -34,7 +35,10 @@ export const PROVIDER_RING: readonly ProviderName[] = ["google", "openai", "anth
 const PROVIDER_LABELS: Record<ProviderName, string> = { google: "Google Gemini", openai: "OpenAI", anthropic: "Anthropic", deepseek: "DeepSeek" };
 
 /** Lead provider per agent unless SP_LLM_ROUTING says otherwise. */
-const DEFAULT_ROUTING: Record<AgentRole, ProviderName> = { cartographer: "anthropic", repairer: "openai" };
+const DEFAULT_ROUTING: Record<AgentRole, ProviderName> = { cartographer: "anthropic", repairer: "anthropic" };
+
+/** Providers in use unless SP_LLM_PROVIDERS says otherwise. */
+const DEFAULT_PROVIDERS: readonly ProviderName[] = ["anthropic"];
 
 const PROVIDER_ALIASES: Record<string, ProviderName> = { google: "google", gemini: "google", openai: "openai", gpt: "openai", anthropic: "anthropic", claude: "anthropic", deepseek: "deepseek" };
 
@@ -46,6 +50,13 @@ export function parseRouting(spec: string): Record<AgentRole, ProviderName> {
     if (role && provider && role in routing && provider in PROVIDER_ALIASES) routing[role as AgentRole] = PROVIDER_ALIASES[provider];
   }
   return routing;
+}
+
+/** Parses "anthropic,openai", in ring order. Unknown names are ignored; without a known one the default applies. */
+export function parseProviders(spec: string): ProviderName[] {
+  const named = new Set(spec.split(/[,;\s]+/).map((s) => PROVIDER_ALIASES[s.toLowerCase()]));
+  const allowed = PROVIDER_RING.filter((name) => named.has(name));
+  return allowed.length ? allowed : [...DEFAULT_PROVIDERS];
 }
 
 export interface ModelRef {
@@ -151,9 +162,9 @@ function serverKey(name: ProviderName): string | undefined {
   return { google: config.llm.googleApiKey, openai: config.llm.openaiApiKey, anthropic: config.llm.anthropicApiKey, deepseek: config.llm.deepseekApiKey }[name];
 }
 
-/** Providers the server has a key for, in ring order. */
+/** Providers that are allowed and that the server has a key for, in ring order. */
 export function configuredProviders(): ProviderName[] {
-  return config.llm.mode === "off" ? [] : PROVIDER_RING.filter((name) => !!serverKey(name));
+  return config.llm.mode === "off" ? [] : parseProviders(config.llm.providers).filter((name) => !!serverKey(name));
 }
 
 /** Model access for one check. Without a key, or with the models switched off, it is disabled. */

@@ -67,6 +67,11 @@ export const config = {
       },
     },
     /**
+     * Providers that may be used, e.g. "anthropic,openai". A key for any other provider is
+     * ignored. Empty = Anthropic alone.
+     */
+    providers: process.env.SP_LLM_PROVIDERS ?? "",
+    /**
      * Which provider answers first for each agent, e.g. "cartographer=anthropic,repairer=openai".
      * Unlisted agents keep the default in src/server/llm/providers.ts; the other configured
      * providers back the lead up in ring order.
