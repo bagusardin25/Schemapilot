@@ -130,7 +130,7 @@ interface Argument {
  * never right, because a stranger does not have them.
  */
 function argumentFor(fn: FunctionInfo, p: FunctionParam, about: "owner" | "stranger", cat: AccessCatalog, pop: Population, seen: ReturnType<typeof mentions>, steal: string | null): Argument {
-  const cast = (value: string, known: Known = "nothing"): Argument => ({ sql: `${literal(value)}::${p.type}`, shown: /^-?\d+(?:\.\d+)?$/.test(value) && p.category === "N" ? value : value === "true" ? value : literal(value.length > 44 && /^[0-9a-f]{8}-/.test(value) ? `${value.slice(0, 8)}-…` : value), value, known });
+  const cast = (value: string, known: Known = "nothing"): Argument => ({ sql: `${literal(value)}::${p.type}`, shown: /^-?\d+(?:\.\d+)?$/.test(value) && p.category === "N" ? value : value === "true" ? value : literal(UUID.test(value) ? `${value.slice(0, 8)}-…` : value), value, known });
   const name = plainName(p.name);
   const me = PEOPLE[about];
   const rowOf = (table: string) => pop.rows.find((r) => r.table === table && r.world === about && r.state === "default")?.data;
@@ -410,7 +410,7 @@ export const asksCaller = (fn: FunctionInfo) => /auth\s*\.\s*(?:uid|role|jwt|ema
 
 /** What people collect or spend. A function is handed the amount, so here every kind of it counts. */
 const GAIN = /(?:^|_)(?:points?|credits?|balance|coins?|gems?|tokens?|xp|karma|quota|allowance|bonus|rewards?)(?:$|_(?!at$|id$|type$|status$))/i;
-const gainColumns = (r: Relation) => [...new Set([...powerColumns(r), ...r.columns.filter((c) => c.category === "N" && GAIN.test(c.name)).map((c) => c.name)])];
+const gainColumns = (r: Relation) => [...new Set([...powerColumns(r), ...r.columns.filter((c) => c.category === "N" && GAIN.test(c.name) && !/used|spent|consumed/i.test(c.name)).map((c) => c.name)])];
 
 /** Raised in the caller's own favour: a role they did not have, or more of what can be spent. */
 function raised(cat: AccessCatalog, e: Effect, whose: "owner" | "stranger" = "stranger"): string[] {
@@ -536,7 +536,7 @@ export function findFunctionLeaks(cat: AccessCatalog, pop: Population, intents: 
       const whom = handouts.length ? "anybody" : "themselves";
       const calls_ = [...handouts, ...gains.map((g) => g.c)];
       const effect = gains[0].c.effects.find((e) => raised(cat, e).length)!;
-      const rank = cols.find((c) => /role|admin|staff|moderator|permission|access/i.test(c));
+      const rank = cols.find((c) => /role|admin|staff|moderator|permission|access|plan|tier|subscription|level|status/i.test(c) && typeof effect.after?.[c] !== "number");
       const value = rank ? effect.after?.[rank] : undefined;
       const admin = value === true || (typeof value === "string" && POWERFUL.test(value));
       // "Become a seller" may be a button in the app.
