@@ -4,6 +4,8 @@
  *
  *   npm run record:samples            (rules only)
  *   npm run record:samples -- --llm   (with the configured models)
+ *
+ * Names of samples limit the run to them.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -24,7 +26,8 @@ const out = path.resolve("src/lib/samples/recorded");
 fs.mkdirSync(out, { recursive: true });
 let failed = false;
 // One at a time, so that the recorded durations are what a visitor would see.
-for (const sample of SAMPLES) {
+const named = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+for (const sample of SAMPLES.filter((s) => !named.length || named.includes(s.id))) {
   const activity: ActivityNote[] = [];
   const report = await runAccessCheck(sample.files, createLlmContext(), {
     onEvent: (e) => {

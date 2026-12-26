@@ -3,7 +3,7 @@ import { ArrowRight } from "lucide-react";
 import { highlightLine } from "@/components/ui/highlight";
 import { ScrollReveal } from "./ScrollPrimitives";
 
-/** Four mistakes, in the words of the example projects they come from. */
+/** Six mistakes, in the words of the example projects they come from. */
 const MISTAKES = [
   {
     title: "A table without rules",
@@ -33,6 +33,20 @@ const MISTAKES = [
     report: "online-shop",
     example: "Online shop",
   },
+  {
+    title: "A function that never asks who is calling",
+    body: "Every table is locked. A function written for the payment webhook runs with full rights, and the API offers it to everybody.",
+    code: "select add_credits(\n  p_user_id => '…', p_amount => 1000);\n-- 1005",
+    report: "image-studio",
+    example: "Image studio",
+  },
+  {
+    title: "A check that forgets people without an account",
+    body: "Somebody else's purchase is refused. Without an account the comparison is neither true nor false, so nothing is refused at all.",
+    code: "if v_owner <> auth.uid() then\n  raise exception 'This is not your purchase';\nend if;",
+    report: "image-studio",
+    example: "Image studio",
+  },
 ];
 
 export function MistakesSection() {
@@ -45,7 +59,7 @@ export function MistakesSection() {
           </h2>
           <p className="mt-5 text-base leading-relaxed text-fg-muted">
             A Supabase app talks to its database straight from the browser, with a key that anybody can copy. What that key opens is decided by rules in the
-            database. Tools that write apps for you write those rules too, and these four mistakes look fine until somebody tries the door.
+            database. Tools that write apps for you write those rules too, and these six mistakes look fine until somebody tries the door.
           </p>
         </ScrollReveal>
 

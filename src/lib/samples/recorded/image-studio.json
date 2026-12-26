@@ -1,0 +1,523 @@
+{
+ "id": "image-studio",
+ "title": "Image studio",
+ "source": {
+  "kind": "sample",
+  "sample": "image-studio",
+  "files": 3
+ },
+ "activity": [
+  {
+   "agent": "Builder",
+   "message": "Rebuilt 3 tables from 3 migration files; 15 of 15 access-related statements ran."
+  },
+  {
+   "agent": "Builder",
+   "message": "Moved in two unrelated customers, Alice and Sam, with 6 rows between them."
+  },
+  {
+   "agent": "Intruder",
+   "message": "Tried 49 requests as five different people; 0 got through as a visitor or a stranger.",
+   "ms": 29
+  },
+  {
+   "agent": "Intruder",
+   "message": "Called 4 functions that skip the rules, 19 times as the same people.",
+   "ms": 23
+  },
+  {
+   "agent": "Cartographer",
+   "model": "claude-haiku-5-5",
+   "ms": 4768,
+   "message": "Decided what 2 reachable tables are for.",
+   "detail": "profiles: personal. Each row is one person's account profile, and the rule only lets people see their own row. The credits balance is also private to that person.\npurchases: personal. Each row is one person's order, with their billing address and card details, and the rule only lets people see their own purchases."
+  },
+  {
+   "agent": "Judge",
+   "message": "3 proven problems, 0 questions."
+  },
+  {
+   "agent": "Repairer",
+   "model": "rule-engine",
+   "message": "The rule engine wrote the rules for add_credits(), get_billing(), refund_purchase()."
+  }
+ ],
+ "createdAt": "2026-12-26T15:39:37.485Z",
+ "status": "fixed",
+ "tables": [
+  {
+   "table": "images",
+   "kind": "table",
+   "class": "personal",
+   "reason": "Every row has an owner.",
+   "sure": false,
+   "question": "purpose",
+   "sensitive": [],
+   "visitor": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "delete": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "add": {
+     "before": true,
+     "after": true,
+     "intended": true
+    }
+   }
+  },
+  {
+   "table": "profiles",
+   "kind": "table",
+   "class": "personal",
+   "reason": "Each row is one person's account profile, and the rule only lets people see their own row. The credits balance is also private to that person.",
+   "sure": true,
+   "sensitive": [
+    "credits"
+   ],
+   "visitor": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": true
+    }
+   }
+  },
+  {
+   "table": "purchases",
+   "kind": "table",
+   "class": "personal",
+   "reason": "Each row is one person's order, with their billing address and card details, and the rule only lets people see their own purchases.",
+   "sure": true,
+   "sensitive": [
+    "billing_address",
+    "card_last4"
+   ],
+   "visitor": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "stranger": {
+    "read": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": false
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": false
+    }
+   },
+   "owner": {
+    "read": {
+     "before": true,
+     "after": true,
+     "intended": true
+    },
+    "change": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "delete": {
+     "before": false,
+     "after": false,
+     "intended": true
+    },
+    "add": {
+     "before": false,
+     "after": false,
+     "intended": true
+    }
+   }
+  }
+ ],
+ "findings": [
+  {
+   "table": "add_credits()",
+   "policies": [],
+   "kind": "function_promotion",
+   "cause": "The function runs with its creator's rights, so the rules on the tables are skipped, and it never asks who is calling.",
+   "severity": "critical",
+   "title": "Anyone on the internet, without logging in, can give anybody credits by calling add_credits().",
+   "probes": [
+    "visitor:alice:add_credits()",
+    "stranger:self:add_credits()"
+   ],
+   "actors": [
+    "visitor",
+    "stranger"
+   ],
+   "ops": [
+    "change"
+   ],
+   "columns": [
+    "credits"
+   ],
+   "sure": true,
+   "id": "add_credits():function_promotion",
+   "fixed": true,
+   "breakIn": {
+    "actor": "visitor",
+    "op": "change",
+    "sql": "select * from add_credits(p_user_id => 'a11ce000-…', p_amount => 1000)",
+    "before": {
+     "rows": 1,
+     "row": {
+      "credits": 1005,
+      "id": "5a4a4000-0000-4000-8000-00000000000b",
+      "created_at": "2026-12-26T15:39:32.526+00:00",
+      "display_name": "Sam Reed"
+     }
+    },
+    "after": {
+     "rows": 0,
+     "refused": "permission denied for function add_credits"
+    }
+   }
+  },
+  {
+   "table": "get_billing()",
+   "policies": [],
+   "kind": "function_leak",
+   "cause": "The function runs with its creator's rights, so the rules on the tables are skipped, and it never asks who is calling.",
+   "severity": "critical",
+   "title": "Anyone on the internet, without logging in, can read other people's purchases, including payment details and contact details, by calling get_billing().",
+   "probes": [
+    "visitor:alice:get_billing()",
+    "stranger:alice:get_billing()"
+   ],
+   "actors": [
+    "visitor",
+    "stranger"
+   ],
+   "ops": [
+    "read"
+   ],
+   "columns": [
+    "card_last4",
+    "amount_cents",
+    "billing_address"
+   ],
+   "sure": true,
+   "id": "get_billing():function_leak",
+   "fixed": true,
+   "breakIn": {
+    "actor": "visitor",
+    "op": "read",
+    "sql": "select * from get_billing(p_user_id => 'a11ce000-…')",
+    "before": {
+     "rows": 1,
+     "row": {
+      "card_last4": "4242",
+      "amount_cents": 250,
+      "billing_address": "12 Sample Street",
+      "id": "b8457973-7ad9-4bc3-a674-7d351c22c970",
+      "status": "paid",
+      "user_id": "a11ce000-0000-4000-8000-00000000000a",
+      "created_at": "2026-12-26T15:39:32.539+00:00"
+     }
+    },
+    "after": {
+     "rows": 0,
+     "refused": null
+    }
+   }
+  },
+  {
+   "table": "refund_purchase()",
+   "policies": [],
+   "kind": "function_tamper",
+   "cause": "The function turns other customers away, but its check says nothing about a caller without an account, so a visitor gets through.",
+   "severity": "critical",
+   "title": "Anyone on the internet, without logging in, can change other people's purchases by calling refund_purchase().",
+   "probes": [
+    "visitor:alice:refund_purchase()"
+   ],
+   "actors": [
+    "visitor"
+   ],
+   "ops": [
+    "change"
+   ],
+   "columns": [
+    "status"
+   ],
+   "sure": true,
+   "id": "refund_purchase():function_tamper",
+   "fixed": true,
+   "breakIn": {
+    "actor": "visitor",
+    "op": "change",
+    "sql": "select * from refund_purchase(p_purchase_id => 'b8457973-…')",
+    "before": {
+     "rows": 1,
+     "row": {
+      "status": "refunded",
+      "id": "b8457973-7ad9-4bc3-a674-7d351c22c970",
+      "user_id": "a11ce000-0000-4000-8000-00000000000a",
+      "card_last4": "4242",
+      "created_at": "2026-12-26T15:39:32.539+00:00",
+      "amount_cents": 250,
+      "billing_address": "12 Sample Street"
+     }
+    },
+    "after": {
+     "rows": 0,
+     "refused": "permission denied for function refund_purchase"
+    }
+   }
+  }
+ ],
+ "functions": [
+  {
+   "fn": "add_credits()",
+   "callers": "anyone",
+   "verdict": "bad"
+  },
+  {
+   "fn": "get_billing()",
+   "callers": "anyone",
+   "verdict": "bad"
+  },
+  {
+   "fn": "refund_purchase()",
+   "callers": "anyone",
+   "verdict": "bad"
+  },
+  {
+   "fn": "spend_credit()",
+   "callers": "anyone",
+   "verdict": "fine"
+  }
+ ],
+ "accepted": [],
+ "broken": [],
+ "fixes": [
+  {
+   "table": "add_credits()",
+   "statements": [
+    "REVOKE EXECUTE ON FUNCTION public.add_credits(uuid, integer) FROM PUBLIC, anon, authenticated",
+    "GRANT EXECUTE ON FUNCTION public.add_credits(uuid, integer) TO service_role"
+   ],
+   "summary": "This lets only the server call the function.",
+   "author": "rules",
+   "model": "rule-engine"
+  },
+  {
+   "table": "get_billing()",
+   "statements": [
+    "ALTER FUNCTION public.get_billing(uuid) SECURITY INVOKER"
+   ],
+   "summary": "This makes the function follow the rules of the tables behind it, like any other request.",
+   "author": "rules",
+   "model": "rule-engine"
+  },
+  {
+   "table": "refund_purchase()",
+   "statements": [
+    "REVOKE EXECUTE ON FUNCTION public.refund_purchase(uuid) FROM PUBLIC, anon",
+    "GRANT EXECUTE ON FUNCTION public.refund_purchase(uuid) TO authenticated, service_role"
+   ],
+   "summary": "This lets only people with an account call the function.",
+   "author": "rules",
+   "model": "rule-engine"
+  }
+ ],
+ "gates": [
+  {
+   "gate": "closed",
+   "passed": true,
+   "checked": 5,
+   "reason": "All 5 break-ins that worked before are refused now.",
+   "failures": []
+  },
+  {
+   "gate": "still_works",
+   "passed": true,
+   "checked": 24,
+   "reason": "All 24 things the app does for the right people still work.",
+   "failures": []
+  },
+  {
+   "gate": "safe_to_ship",
+   "passed": true,
+   "checked": 5,
+   "reason": "5 statements, access rules only, nothing newly opened, and the rollback restores the original rules.",
+   "failures": []
+  }
+ ],
+ "iterations": [
+  {
+   "iteration": 1,
+   "author": "rules",
+   "passed": true,
+   "failures": []
+  }
+ ],
+ "migration": "-- add_credits(): This lets only the server call the function.\nREVOKE EXECUTE ON FUNCTION public.add_credits(uuid, integer) FROM PUBLIC, anon, authenticated;\nGRANT EXECUTE ON FUNCTION public.add_credits(uuid, integer) TO service_role;\n\n-- get_billing(): This makes the function follow the rules of the tables behind it, like any other request.\nALTER FUNCTION public.get_billing(uuid) SECURITY INVOKER;\n\n-- refund_purchase(): This lets only people with an account call the function.\nREVOKE EXECUTE ON FUNCTION public.refund_purchase(uuid) FROM PUBLIC, anon;\nGRANT EXECUTE ON FUNCTION public.refund_purchase(uuid) TO authenticated, service_role;",
+ "rollback": "REVOKE ALL ON FUNCTION public.add_credits(uuid, integer) FROM PUBLIC, anon, authenticated, service_role;\nGRANT EXECUTE ON FUNCTION public.add_credits(uuid, integer) TO anon, authenticated, PUBLIC, service_role;\nALTER FUNCTION public.get_billing(uuid) SECURITY DEFINER;\nREVOKE ALL ON FUNCTION public.refund_purchase(uuid) FROM PUBLIC, anon, authenticated, service_role;\nGRANT EXECUTE ON FUNCTION public.refund_purchase(uuid) TO anon, authenticated, PUBLIC, service_role;",
+ "appChanges": [
+  "Only your server can call add_credits() now. If the app calls it from the browser, move that call into an Edge Function or an API route."
+ ],
+ "rebuild": {
+  "files": 3,
+  "statements": 15,
+  "relevant": 15,
+  "relevantApplied": 15,
+  "issues": []
+ },
+ "unfilled": [],
+ "stats": {
+  "tables": 3,
+  "attempts": 68,
+  "attemptsAfter": 68,
+  "durationMs": 7488,
+  "tokens": 1644,
+  "models": [
+   "claude-haiku-5-5"
+  ]
+ }
+}

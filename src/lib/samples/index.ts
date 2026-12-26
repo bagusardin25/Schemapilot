@@ -1,4 +1,5 @@
 import { CLINIC_BOOKINGS } from "./clinic-bookings";
+import { IMAGE_STUDIO } from "./image-studio";
 import { ONLINE_SHOP } from "./online-shop";
 import { TEAM_INVOICES } from "./team-invoices";
 import type { Sample } from "./types";
@@ -6,7 +7,7 @@ import type { Sample } from "./types";
 export type { Sample, SampleFile } from "./types";
 
 /**
- * Three small projects written for this site. Each repeats mistakes that turned up again and
+ * Four small projects written for this site. Each repeats mistakes that turned up again and
  * again in public Supabase repositories; none of them is somebody's real app.
  */
 export const SAMPLES: readonly Sample[] = [
@@ -33,6 +34,14 @@ export const SAMPLES: readonly Sample[] = [
     story: "Invoices check the company. Clients, bank accounts and API keys only check that somebody is logged in, or check nothing.",
     mistake: "Logged in is not the same as allowed",
     files: TEAM_INVOICES,
+  },
+  {
+    id: "image-studio",
+    title: "Image studio",
+    about: "People buy credits and turn words into pictures.",
+    story: "Every table is locked. The functions on top of them run with full rights: one hands out credits to whoever asks, and one checks the owner in a way that lets people without an account through.",
+    mistake: "A function that skips the rules",
+    files: IMAGE_STUDIO,
   },
 ];
 
